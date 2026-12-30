@@ -1,0 +1,58 @@
+# Byte-compiled / cachés de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+ENV/
+
+# Empaquetado e instaladores de Windows
+build/
+dist/
+*.spec
+*.exe
+*.msi
+*.msix
+*.appx
+*.zip
+*.7z
+*.iss.tmp
+
+# Archivos de audio, librerías locales y datos de prueba pesados
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.aiff
+*.m4a
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Logs, cachés de mezcla y actualizaciones descargadas
+logs/
+*.log
+updates/
+cache/
+
+# Secretos y configuraciones locales
+.env
+.env.*
+!.env.example
+config.local.json
+secrets.json
+
+# IDEs y sistema operativo (Windows / macOS / Linux)
+.vscode/
+.idea/
+*.DS_Store
+Thumbs.db
+desktop.ini

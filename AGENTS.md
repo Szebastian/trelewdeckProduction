@@ -127,3 +127,14 @@ La UI de Windows usa Microsoft Edge WebView2 Runtime.
 - `tests/integration`: flujo Fase 1 → gate → Fase 2 con adaptadores fake
   (sin FFmpeg) y persistencia en directorio temporal.
 - `tests/golden`: curvas de cabina deterministas contra JSON versionado.
+
+## Harness de agentes y SDD
+
+- Todo el flujo agéntico, plantillas SDD, roles y gate de verificación viven en `harness/` (`harness/README.md`).
+- Para cambios relevantes, crear o actualizar `harness/specs/<feature>/` (`spec.md`, `plan.md`, `tasks.md`) a partir de `harness/specs/_templates/` antes de implementar.
+- Ejecutar cada tarea con el loop `leer → editar → ejecutar → resultado → contexto` (máx. 3 intentos por tarea) usando los roles de `harness/roles/` (`architect.md`, `implementer.md`, `reviewer.md`).
+- Validar con el gate único:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File harness\verify.ps1
+  ```
+- Mismo harness compartido por **Antigravity** (`AGENTS.md`), **OpenCode** (`opencode.json`) y **GitHub Copilot** (`.github/copilot-instructions.md`).

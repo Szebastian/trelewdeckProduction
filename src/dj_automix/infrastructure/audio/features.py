@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -562,7 +563,7 @@ def _read_bpm_tag(path: Path) -> float | None:
             capture_output=True,
             check=False,
             timeout=_FFPROBE_TIMEOUT_SEC,
-            creationflags=_CREATE_NO_WINDOW if subprocess.os.name == "nt" else 0,
+            creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except FileNotFoundError:
         _LOGGER.warning("ffprobe no está disponible para leer BPM tag de %s", path.name)

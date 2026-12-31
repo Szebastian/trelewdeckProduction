@@ -5,6 +5,7 @@ argumentos (`subprocess` con lista no pasa por cmd.exe).
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,7 +47,7 @@ class FFmpegDecoder:
                 capture_output=True,
                 check=False,
                 timeout=_VERSION_TIMEOUT_SEC,
-                creationflags=_CREATE_NO_WINDOW if subprocess.os.name == "nt" else 0,
+                creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except FileNotFoundError as exc:
             raise FFmpegUnavailableError(_INSTALL_HINT) from exc
@@ -87,7 +88,7 @@ class FFmpegDecoder:
                 capture_output=True,
                 check=False,
                 timeout=_DECODE_TIMEOUT_SEC,
-                creationflags=_CREATE_NO_WINDOW if subprocess.os.name == "nt" else 0,
+                creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except subprocess.TimeoutExpired as exc:
             raise AudioDecodeError(f"timeout al decodificar {path.name}") from exc

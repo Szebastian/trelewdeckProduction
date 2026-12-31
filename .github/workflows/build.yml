@@ -34,30 +34,45 @@ jobs:
         shell: pwsh
         run: pytest -q tests/unit
 
-      - name: Build single-file Windows EXE
+      - name: Build Windows App & Updater (--onedir)
         shell: pwsh
         run: python scripts/build_windows.py
 
-      - name: Generate SHA-256 checksum
+      - name: Package ZIP, SHA-256 checksum and manifest.json
         shell: pwsh
         run: |
-          $exe = "dist\Trelew Deck Open Source.exe"
-          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash
-          "$hash  Trelew Deck Open Source.exe" | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
+          $version = if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            (Select-String -Path "pyproject.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          }
+          $zipName = "TrelewDeck-$version.zip"
+          $zipPath = "dist\$zipName"
+          Compress-Archive -Path "dist\TrelewDeck" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
+          @{
+            version = $version
+            url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/v$version/$zipName"
+            sha256 = $hash
+            schema_version = 6
+          } | ConvertTo-Json | Out-File -FilePath "dist\manifest.json" -Encoding utf8
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: trelew-deck-windows
           path: |
-            dist/Trelew Deck Open Source.exe
+            dist/TrelewDeck-*.zip
             dist/SHA256SUMS.txt
+            dist/manifest.json
 
       - name: Publish GitHub Release (on tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/Trelew Deck Open Source.exe
+            dist/TrelewDeck-*.zip
             dist/SHA256SUMS.txt
+            dist/manifest.json
           generate_release_notes: true

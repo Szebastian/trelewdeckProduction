@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import logging
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -30,7 +32,7 @@ from ...application.build_set_candidates import (
 )
 from ...application.clear_track_list import ClearTrackList
 from ...application.organize_tracks import OrganizeTracks
-from ...application.record_midi_session import RecordMidiSession
+from ...application.record_midi_session import DeckState, RecordMidiSession
 from ...application.remove_track import RemoveTrack
 from ...application.reorder_plan import ReorderPlan
 from ...domain.models import (
@@ -38,12 +40,11 @@ from ...domain.models import (
     CamelotKey,
     DomainError,
     ExitWindowKind,
-    MixConditioning,
-    MidiEvent,
     MidiMapping,
     MidiMappingEntry,
     MidiMarker,
     MidiParam,
+    MixConditioning,
     MixerConfig,
     MixStopReason,
     PlanSlot,
@@ -62,6 +63,7 @@ from ...domain.policies import (
     transition_overlap_beats,
     validated_anchor_bpm,
 )
+from ...infrastructure.app_version import resolve_app_version
 from ...infrastructure.audio.automix import (
     AutoMixSession,
     AutoMixSnapshot,
@@ -85,6 +87,14 @@ from ...infrastructure.persistence.file_hash import file_sha256
 from ...infrastructure.persistence.sqlite_plan import SqlitePlanRepository
 from ...infrastructure.persistence.sqlite_store import SqliteTrackRepository
 from ...infrastructure.persistence.sqlite_waveforms import SqliteWaveformRepository
+from ...infrastructure.updater import UpdateBlockedError, UpdateManifest, check_update_allowed
+from ...infrastructure.updater.client import check_for_update, download_update
+
+_APP_VERSION: Final = resolve_app_version()
+_ENV_MANIFEST_URL: Final = "DJ_AUTOMIX_MANIFEST_URL"
+_DEFAULT_MANIFEST_URL: Final = (
+    "https://github.com/Szebastian/trelewdeckProduction/releases/latest/download/manifest.json"
+)
 
 _CHANNELS: Final = ("A", "B")
 _CANDIDATE_PREVIEW_CHANNEL: Final = "candidate-preview"
@@ -269,7 +279,6 @@ class RealtimeState(TypedDict):
     automix: AutoMixPayload
     recording: RecordingPayload
     midi: MidiStatePayload
-    midi: MidiStatePayload
 
 
 class LogsPayload(TypedDict):
@@ -313,6 +322,8 @@ class _FileDialogWindow(Protocol):
         save_filename: str = ...,
         file_types: Sequence[str] = ...,
     ) -> Sequence[str] | None: ...
+
+    def destroy(self) -> None: ...
 
 
 class PendingUpload(TypedDict):
@@ -372,6 +383,8 @@ class WebViewApi:
             on_marker=self._handle_midi_marker,
             clock_provider=self._midi_clock_snapshot,
         )
+        self._pending_update: UpdateManifest | None = None
+        self._last_update_error: str = ""
         self._pcm_cache: dict[str, tuple[npt.NDArray[np.float32], int]] = {}
         self._window: _FileDialogWindow | None = None
         self._plan = self._plans.load()
@@ -516,10 +529,8 @@ class WebViewApi:
             # Precarga de PCM en segundo plano para evitar "lags" al ver waveforms
             def preload() -> None:
                 for p in audio_paths:
-                    try:
+                    with contextlib.suppress(Exception):
                         self._get_mono_pcm(p)
-                    except Exception:
-                        pass
 
             threading.Thread(target=preload, daemon=True, name="PCM-Preloader").start()
 
@@ -1568,8 +1579,16 @@ class WebViewApi:
             sample_b = int(pos_b * 60.0 / bpm_b * AUDIO_SAMPLE_RATE)
             name_a = slot_a.track.path.name if slot_a else ""
             name_b = slot_b.track.path.name if slot_b else ""
-            hash_a = file_sha256(slot_a.track.path) if (slot_a and slot_a.track.path.is_file()) else ""
-            hash_b = file_sha256(slot_b.track.path) if (slot_b and slot_b.track.path.is_file()) else ""
+            hash_a = (
+                file_sha256(slot_a.track.path)
+                if (slot_a and slot_a.track.path.is_file())
+                else ""
+            )
+            hash_b = (
+                file_sha256(slot_b.track.path)
+                if (slot_b and slot_b.track.path.is_file())
+                else ""
+            )
             pair_hash = f"{hash_a[:8]}_{hash_b[:8]}" if (hash_a or hash_b) else ""
             return {
                 "bar": int(pos_a // self._cfg.bar_beats) + 1,
@@ -1611,17 +1630,20 @@ class WebViewApi:
         with self._lock:
             self._live_mix[channel][idx] = float(value)
             f, lo, mi, hi = self._live_mix[channel]
-        try:
+        with contextlib.suppress(AudioPreviewError):
             self._player.set_mix(channel, f, lo, mi, hi)
-        except AudioPreviewError:
-            pass
 
     def _handle_midi_marker(self, marker: MidiMarker) -> None:
         if marker == MidiMarker.REC_TOGGLE:
             self._midi_service.toggle_session_recording()
         elif marker == MidiMarker.PAUSE_TOGGLE:
-            self.pause("A")
-            self.pause("B")
+            self._pause_channel("A")
+            self._pause_channel("B")
+
+    def _pause_channel(self, channel: str) -> None:
+        """Pausa el canal solo si está sonando (el hito MIDI es pausa, no toggle)."""
+        if self._player.is_playing(channel):
+            self.toggle_playback(channel)
 
     def get_midi_state(self) -> dict[str, object]:
         return self._midi_service.get_state(
@@ -1750,6 +1772,103 @@ class WebViewApi:
     def reset_keyboard_bindings(self) -> dict[str, object]:
         return self._midi_service.reset_keyboard_bindings()
 
+    def _manifest_url(self) -> str:
+        return os.environ.get(_ENV_MANIFEST_URL, "").strip() or _DEFAULT_MANIFEST_URL
+
+    def _is_mixing_or_recording(self) -> tuple[bool, bool]:
+        mixing = (
+            self._automix is not None
+            or self._player.is_playing("A")
+            or self._player.is_playing("B")
+        )
+        recording = (
+            self._player.recording_status().recording
+            or self._midi_recorder.is_recording
+            or self._midi_service.get_state().get("recording") is True
+        )
+        return mixing, recording
+
+    def check_app_update(self) -> dict[str, object]:
+        """Consulta `manifest.json` sin bloquear la UI ni interrumpir el audio."""
+        try:
+            manifest = check_for_update(self._manifest_url(), _APP_VERSION, timeout=5.0)
+        except Exception as exc:
+            self._last_update_error = str(exc)
+            return {
+                "available": False,
+                "current_version": _APP_VERSION,
+                "error": str(exc),
+            }
+        self._pending_update = manifest
+        self._last_update_error = ""
+        if manifest is None:
+            return {"available": False, "current_version": _APP_VERSION}
+        return {
+            "available": True,
+            "current_version": _APP_VERSION,
+            "version": manifest.version,
+            "url": manifest.url,
+            "sha256": manifest.sha256,
+            "schema_version": manifest.schema_version,
+        }
+
+    def install_app_update(self) -> dict[str, object]:
+        """Descarga la actualización verificada por SHA-256 y lanza `updater.exe`."""
+        manifest = self._pending_update
+        if manifest is None:
+            checked = self.check_app_update()
+            manifest = self._pending_update
+            if manifest is None:
+                return checked
+        try:
+            mixing, recording = self._is_mixing_or_recording()
+            check_update_allowed(mixing_active=mixing, recording_active=recording)
+            updates_root = paths.updates_dir()
+            pkg_path = download_update(
+                manifest,
+                updates_root,
+                mixing_active=mixing,
+                recording_active=recording,
+            )
+            if not getattr(sys, "frozen", False):
+                return {
+                    "ok": True,
+                    "downloaded": str(pkg_path),
+                    "version": manifest.version,
+                    "dev_mode": True,
+                }
+            app_dir = Path(sys.executable).resolve().parent
+            helper_src = app_dir / "updater.exe"
+            if not helper_src.is_file():
+                raise DomainError("No se encontró updater.exe en la carpeta de la aplicación.")
+            helper_run = updates_root / "updater_run.exe"
+            shutil.copy2(helper_src, helper_run)
+            subprocess.Popen(
+                [
+                    str(helper_run),
+                    "--package",
+                    str(pkg_path),
+                    "--sha256",
+                    manifest.sha256,
+                    "--app-dir",
+                    str(app_dir),
+                    "--exe",
+                    Path(sys.executable).name,
+                    "--pid",
+                    str(os.getpid()),
+                ],
+                cwd=str(updates_root),
+            )
+            if self._window is not None:
+                window = self._window
+                threading.Timer(0.25, window.destroy).start()
+            return {"ok": True, "restarting": True, "version": manifest.version}
+        except UpdateBlockedError as exc:
+            return {"ok": False, "blocked": True, "error": str(exc)}
+        except Exception as exc:
+            logging.getLogger(__name__).exception("Error instalando actualización")
+            return {"ok": False, "error": str(exc)}
+
     def _midi_payload(self) -> MidiStatePayload:
         current_path = self._midi_recorder.current_path
         return {
@@ -1799,13 +1918,13 @@ class WebViewApi:
 
             self._midi_session.start(device_name, output_path, mapping, get_deck_state)
             # Guardamos el nombre para el payload de estado
-            setattr(self._midi_controller, "_device_name", device_name)
+            self._midi_controller.set_device_name(device_name)
             return self.get_state()
 
     def stop_midi_recording(self) -> WebState:
         with self._lock:
             self._midi_session.stop()
-            setattr(self._midi_controller, "_device_name", None)
+            self._midi_controller.set_device_name(None)
             return self.get_state()
 
     def midi_marker(self, marker_name: str) -> WebState:
@@ -2535,7 +2654,7 @@ def run_ui(cfg: MixerConfig) -> None:
     """Abre la ventana nativa WebView2 y garantiza el cierre del audio."""
     if getattr(sys, "frozen", False):
         # En PyInstaller, los archivos están en sys._MEIPASS
-        base_path = Path(sys._MEIPASS)
+        base_path = Path(sys._MEIPASS)  # type: ignore[attr-defined]
         assets = base_path / "dj_automix" / "infrastructure" / "ui" / "web"
     else:
         assets = Path(__file__).with_name("web")
@@ -2558,7 +2677,8 @@ def run_ui(cfg: MixerConfig) -> None:
     
     # Cerrar splash screen de PyInstaller si existe
     try:
-        import pyi_splash
+        import pyi_splash  # type: ignore[import-untyped]
+
         pyi_splash.close()
     except ImportError:
         pass

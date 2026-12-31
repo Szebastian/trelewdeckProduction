@@ -5261,17 +5261,76 @@ function bindMidiModal() {
   }
 }
 
+async function checkAppUpdateOnStartup() {
+  const bridge = midiBridge();
+  if (!bridge || typeof bridge.check_app_update !== "function") return;
+  try {
+    const info = await bridge.check_app_update();
+    const btn = $("#update-btn");
+    const label = $("#update-btn-label");
+    if (!btn || !label) return;
+    if (info && info.available && info.version) {
+      label.textContent = `Actualizar ${info.version}`;
+      btn.classList.remove("hidden");
+      btn.dataset.version = String(info.version);
+      notify(`Nueva versión disponible: v${info.version}. Tocá «Actualizar ${info.version}» para instalar.`, false);
+    } else {
+      btn.classList.add("hidden");
+    }
+  } catch (_err) {
+    // chequeo silencioso: nunca interrumpe al DJ si no hay red
+  }
+}
+
+function bindUpdateButton() {
+  bindEvent("#update-btn", "click", async () => {
+    const bridge = midiBridge();
+    const btn = $("#update-btn");
+    const label = $("#update-btn-label");
+    if (!bridge || typeof bridge.install_app_update !== "function") return;
+    if (btn) btn.disabled = true;
+    if (label) label.textContent = "Descargando…";
+    try {
+      const res = await bridge.install_app_update();
+      if (res && res.ok) {
+        if (res.dev_mode) {
+          notify(`Actualización v${res.version} descargada y verificada (SHA-256) en: ${res.downloaded}`, false);
+          if (label) label.textContent = `Lista v${res.version}`;
+        } else {
+          notify(`Instalando v${res.version}… Trelew Deck se reiniciará.`, false);
+        }
+      } else {
+        const msg = res && res.error ? res.error : "No se pudo actualizar.";
+        notify(msg, true);
+        if (btn && label) {
+          btn.disabled = false;
+          label.textContent = `Actualizar ${btn.dataset.version || ""}`.trim();
+        }
+      }
+    } catch (err) {
+      notify(err && err.message ? err.message : String(err), true);
+      if (btn && label) {
+        btn.disabled = false;
+        label.textContent = `Actualizar ${btn.dataset.version || ""}`.trim();
+      }
+    }
+  });
+}
+
 bindEvents();
 bindMidiModal();
+bindUpdateButton();
 renderMixValues("A");
 renderMixValues("B");
 
 if (window.pywebview && window.pywebview.api) {
   start();
   refreshMidiState();
+  window.setTimeout(checkAppUpdateOnStartup, 1200);
 } else {
   window.addEventListener("pywebviewready", () => {
     start();
     refreshMidiState();
+    window.setTimeout(checkAppUpdateOnStartup, 1200);
   }, { once: true });
 }

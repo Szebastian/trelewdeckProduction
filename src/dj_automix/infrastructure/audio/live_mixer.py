@@ -22,9 +22,10 @@ from .windows_job import KillOnCloseJob
 _FFMPEG_BINARY: Final = "ffmpeg"
 _SAMPLE_RATE: Final = 48_000
 _AUDIO_CHANNELS: Final = 2
-_BLOCK_FRAMES: Final = 512
-_QUEUE_BLOCKS: Final = 8
-_MIN_PREBUFFER_BLOCKS: Final = 4
+_BLOCK_FRAMES: Final = 1024
+_QUEUE_BLOCKS: Final = 16
+_MIN_PREBUFFER_BLOCKS: Final = 6
+_EQ_NEUTRAL_EPS: Final = 1e-5
 _SAMPLE_BYTES: Final = 4
 _SHELF_Q: Final = 0.7071067811865476
 _MID_Q: Final = 1.5
@@ -96,6 +97,10 @@ class _Playback:
     pending_start_index: int = 0
     ready: threading.Event = field(default_factory=threading.Event)
     buffered_blocks: int = 0
+    cached_eq_key: tuple[float, float, float] | None = None
+    cached_eq_coeffs: tuple[BiquadCoefficients, BiquadCoefficients, BiquadCoefficients] | None = (
+        None
+    )
 
 
 class AudioPreviewPlayer:
@@ -450,23 +455,71 @@ class AudioPreviewPlayer:
 
     def _next_frames(self, playback: _Playback, frames: int) -> AudioBlock:
         output = np.zeros((frames, _AUDIO_CHANNELS), dtype=np.float32)
+        if frames <= 0:
+            return output
+
+        # Fast-path vectorizado cuando no hay micro-ajuste de tempo/fase.
+        if abs(playback.output_ratio - 1.0) <= 1e-6:
+            filled = 0
+            pos_int = int(playback.source_position)
+            while filled < frames:
+                if playback.pending is None and not self._pull_next_block(playback):
+                    break
+                block = playback.pending
+                if block is None:
+                    break
+                offset = pos_int - playback.pending_start_index
+                if offset < 0:
+                    break
+                block_len = len(block)
+                if offset >= block_len:
+                    playback.pending = None
+                    playback.pending_start_index += block_len
+                    continue
+                take = min(frames - filled, block_len - offset)
+                output[filled : filled + take] = block[offset : offset + take]
+                filled += take
+                pos_int += take
+                if offset + take >= block_len:
+                    playback.pending = None
+                    playback.pending_start_index += block_len
+            playback.source_position += float(filled)
+            if filled:
+                playback.frames_played += filled
+            return output
+
+        # Camino con resampling fino (output_ratio != 1.0) optimizado con arrays locales.
         filled = 0
+        ratio = playback.output_ratio
+        source_index = playback.source_position
         while filled < frames:
-            source_index = playback.source_position
             floor_index = int(source_index)
-            fraction = source_index - floor_index
+            fraction = np.float32(source_index - floor_index)
             current = self._source_frame(playback, floor_index)
             if current is None:
                 break
             following = self._source_frame(playback, floor_index + 1)
             if following is None:
-                following = current
-            output[filled] = current + (following - current) * fraction
-            playback.source_position += playback.output_ratio
+                output[filled] = current
+            else:
+                output[filled] = current + (following - current) * fraction
+            source_index += ratio
             filled += 1
+        playback.source_position = source_index
         if filled:
             playback.frames_played += filled
         return output
+
+    def _pull_next_block(self, playback: _Playback) -> bool:
+        try:
+            queued = playback.blocks.get_nowait()
+        except queue.Empty:
+            return False
+        if isinstance(queued, _EndOfStream):
+            playback.finished = True
+            return False
+        playback.pending = queued
+        return True
 
     def _source_frame(
         self, playback: _Playback, source_index: int
@@ -512,42 +565,75 @@ class AudioPreviewPlayer:
             fader_gain - playback.current_fader_gain
         ) * ramp
         playback.current_fader_gain = fader_gain
-        eq_coefficients = (
-            _low_shelf_coefficients(
-                (low - 1.0) * self._cfg.kill_depth_db,
-                self._cfg.crossover_hz,
-            ),
-            _peak_coefficients(
-                (mid - 1.0) * self._cfg.kill_depth_db,
-                sqrt(self._cfg.crossover_hz * self._cfg.mid_high_hz),
-            ),
-            _high_shelf_coefficients(
-                (high - 1.0) * self._cfg.kill_depth_db,
-                self._cfg.mid_high_hz,
-            ),
-        )
-        output = samples
-        for state, coefficients in zip(playback.eq_states, eq_coefficients, strict=True):
-            output = _apply_biquad(output, state, coefficients)
+        eq_key = (low, mid, high)
+        low_neutral = abs(low - 1.0) <= _EQ_NEUTRAL_EPS
+        mid_neutral = abs(mid - 1.0) <= _EQ_NEUTRAL_EPS
+        high_neutral = abs(high - 1.0) <= _EQ_NEUTRAL_EPS
+
+        if not (low_neutral and mid_neutral and high_neutral):
+            if playback.cached_eq_key != eq_key or playback.cached_eq_coeffs is None:
+                playback.cached_eq_key = eq_key
+                playback.cached_eq_coeffs = (
+                    _low_shelf_coefficients(
+                        (low - 1.0) * self._cfg.kill_depth_db,
+                        self._cfg.crossover_hz,
+                    ),
+                    _peak_coefficients(
+                        (mid - 1.0) * self._cfg.kill_depth_db,
+                        sqrt(self._cfg.crossover_hz * self._cfg.mid_high_hz),
+                    ),
+                    _high_shelf_coefficients(
+                        (high - 1.0) * self._cfg.kill_depth_db,
+                        self._cfg.mid_high_hz,
+                    ),
+                )
+            neutrals = (low_neutral, mid_neutral, high_neutral)
+            output = samples
+            for state, coefficients, is_neutral in zip(
+                playback.eq_states, playback.cached_eq_coeffs, neutrals, strict=True
+            ):
+                if is_neutral:
+                    # Reset suave del estado cuando la banda vuelve a 0.0 dB exacto.
+                    state.first[0] = 0.0
+                    state.first[1] = 0.0
+                    state.second[0] = 0.0
+                    state.second[1] = 0.0
+                    continue
+                output = _apply_biquad(output, state, coefficients)
+        else:
+            for state in playback.eq_states:
+                state.first[0] = 0.0
+                state.first[1] = 0.0
+                state.second[0] = 0.0
+                state.second[1] = 0.0
+            output = samples
         output *= fader_ramp
         return output
+
+
 def _apply_biquad(
     samples: AudioBlock,
     state: _BiquadState,
     coefficients: BiquadCoefficients,
 ) -> AudioBlock:
     b0, b1, b2, a1, a2 = coefficients
-    output = np.empty_like(samples)
-    for index, sample in enumerate(samples):
-        left = b0 * float(sample[0]) + state.first[0]
-        right = b0 * float(sample[1]) + state.first[1]
-        state.first[0] = b1 * float(sample[0]) - a1 * left + state.second[0]
-        state.first[1] = b1 * float(sample[1]) - a1 * right + state.second[1]
-        state.second[0] = b2 * float(sample[0]) - a2 * left
-        state.second[1] = b2 * float(sample[1]) - a2 * right
-        output[index, 0] = left
-        output[index, 1] = right
-    return output
+    s0_l, s0_r = state.first[0], state.first[1]
+    s1_l, s1_r = state.second[0], state.second[1]
+    # Iterar sobre listas de floats evita el overhead de indexar NumPy muestra a muestra.
+    raw = samples.tolist()
+    out: list[tuple[float, float]] = []
+    append = out.append
+    for left_in, right_in in raw:
+        left_out = b0 * left_in + s0_l
+        right_out = b0 * right_in + s0_r
+        s0_l = b1 * left_in - a1 * left_out + s1_l
+        s0_r = b1 * right_in - a1 * right_out + s1_r
+        s1_l = b2 * left_in - a2 * left_out
+        s1_r = b2 * right_in - a2 * right_out
+        append((left_out, right_out))
+    state.first[0], state.first[1] = s0_l, s0_r
+    state.second[0], state.second[1] = s1_l, s1_r
+    return np.asarray(out, dtype=np.float32)
 
 
 def _low_shelf_coefficients(gain_db: float, frequency_hz: float) -> BiquadCoefficients:

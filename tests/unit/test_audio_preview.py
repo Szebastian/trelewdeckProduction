@@ -214,12 +214,14 @@ def test_preview_waits_for_four_audio_blocks() -> None:
         job=Mock(),
         path=Path("track.wav"),
     )
-    block = np.zeros((512, 2), dtype=np.float32)
+    block = np.zeros((live_mixer._BLOCK_FRAMES, 2), dtype=np.float32)
 
-    for _ in range(4):
+    for _ in range(live_mixer._MIN_PREBUFFER_BLOCKS - 1):
         assert player._enqueue_block(playback, block)
+    assert not playback.ready.is_set()
 
-    assert playback.buffered_blocks == 4
+    assert player._enqueue_block(playback, block)
+    assert playback.buffered_blocks == live_mixer._MIN_PREBUFFER_BLOCKS
     assert playback.ready.is_set()
 
 

@@ -29,6 +29,7 @@ Pedido del usuario
 ```text
 harness/
 ├── README.md                  # Esta guía
+├── GIT_WORKFLOW.md            # Guía paso a paso de Git, PRs y releases con auto-update
 ├── verify.ps1                 # Gate de verificación único (Windows PowerShell)
 ├── roles/
 │   ├── architect.md           # Diseña spec, plan y tasks (sin editar src/)

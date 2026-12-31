@@ -2,7 +2,7 @@
 ; Nunca toca %LocalAppData%\TrelewDeck\data\ al instalar, actualizar o desinstalar.
 
 #define MyAppName "Trelew Deck"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "Trelew Deck Open Source"
 #define MyAppURL "https://github.com/Szebastian/trelewdeckProduction"
 #define MyAppExeName "TrelewDeck.exe"

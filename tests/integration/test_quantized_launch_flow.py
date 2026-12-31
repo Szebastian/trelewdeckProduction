@@ -18,6 +18,7 @@ sys.modules.setdefault("webview", webview_module)
 from dj_automix.application.approve_slot import ApproveSlot  # noqa: E402
 from dj_automix.application.clear_track_list import ClearTrackList  # noqa: E402
 from dj_automix.application.organize_tracks import OrganizeTracks  # noqa: E402
+from dj_automix.application.record_midi_session import RecordMidiSession  # noqa: E402
 from dj_automix.application.remove_track import RemoveTrack  # noqa: E402
 from dj_automix.application.reorder_plan import ReorderPlan  # noqa: E402
 from dj_automix.domain.models import (  # noqa: E402
@@ -30,6 +31,8 @@ from dj_automix.domain.models import (  # noqa: E402
 )
 from dj_automix.domain.policies import AUDIO_SAMPLE_RATE  # noqa: E402
 from dj_automix.infrastructure.audio.live_mixer import AudioPreviewPlayer  # noqa: E402
+from dj_automix.infrastructure.midi.controller import MidoMidiController  # noqa: E402
+from dj_automix.infrastructure.midi.recorder import JsonlMidiRecorder  # noqa: E402
 from dj_automix.infrastructure.persistence import paths as store_paths  # noqa: E402
 from dj_automix.infrastructure.persistence.sqlite_plan import (  # noqa: E402
     SqlitePlanRepository,
@@ -171,6 +174,11 @@ def _make_api(bpms: dict[str, float]) -> WebViewApi:
     api._approver = ApproveSlot(api._plans)
     api._clear_track_list = ClearTrackList(api._tracks, api._plans)
     api._reorder = ReorderPlan(api._plans, api._cfg)
+    api._midi_controller = MidoMidiController()
+    api._midi_recorder = JsonlMidiRecorder()
+    api._midi_session = RecordMidiSession(
+        api._midi_controller, api._midi_recorder, api._cfg
+    )
     return api
 
 

@@ -61,6 +61,11 @@ class MidoMidiController(MidiController):
         with self._state_lock:
             return self._device_name
 
+    def set_device_name(self, name: str | None) -> None:
+        """Recuerda el dispositivo elegido sin abrirlo (payload de estado de la UI)."""
+        with self._state_lock:
+            self._device_name = name or ""
+
     @property
     def last_error(self) -> str:
         with self._state_lock:

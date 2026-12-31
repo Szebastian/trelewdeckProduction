@@ -82,6 +82,9 @@ class BuildSetCandidates:
         self._scanned_count = 0
         self._complete = len(self._tracks) < 2
         self._pending_candidates: list[tuple[float, SetPlan]] = []
+        self._fallback_candidates: list[tuple[float, float, SetPlan]] = []
+        self._fallback_limit = 16
+        self._found_exact = False
 
     @property
     def target_seconds(self) -> int:
@@ -103,10 +106,33 @@ class BuildSetCandidates:
         )
         candidates = self._pending_candidates[:candidate_limit]
         del self._pending_candidates[:candidate_limit]
+        if candidates:
+            self._found_exact = True
+        if (
+            not candidates
+            and not self._found_exact
+            and self._complete
+            and self._fallback_candidates
+        ):
+            # Si no hubo ninguna coincidencia exacta, devolver las combinaciones más cercanas.
+            self._fallback_candidates.sort(
+                key=lambda item: (item[0], -item[1], self._tie_breaker(item[2]))
+            )
+            fallback_slice = self._fallback_candidates[:candidate_limit]
+            del self._fallback_candidates[:candidate_limit]
+            return CandidateBatch(
+                plans=tuple(plan for _, _, plan in fallback_slice),
+                scanned_count=self._scanned_count,
+                complete=not self._fallback_candidates,
+            )
         return CandidateBatch(
             plans=tuple(plan for _, plan in candidates),
             scanned_count=self._scanned_count,
-            complete=self._complete and not self._pending_candidates,
+            complete=(
+                self._complete
+                and not self._pending_candidates
+                and (self._found_exact or not self._fallback_candidates)
+            ),
         )
 
     def _scan_candidates(self, scan_limit: int) -> None:
@@ -125,26 +151,40 @@ class BuildSetCandidates:
                 track.duration_beats * 60.0 / track.bpm for track in tracks
             )
             maximum_overlap = (len(tracks) - 1) * self._max_overlap_seconds
-            if full_duration + _ROUNDING_TOLERANCE_SECONDS < self._target_seconds:
-                continue
-            if full_duration - maximum_overlap - _ROUNDING_TOLERANCE_SECONDS > self._target_seconds:
+            estimated_approx = full_duration - maximum_overlap * 0.5
+            if (
+                full_duration + _ROUNDING_TOLERANCE_SECONDS < self._target_seconds
+                or full_duration - maximum_overlap - _ROUNDING_TOLERANCE_SECONDS
+                > self._target_seconds
+            ):
+                if len(self._fallback_candidates) < self._fallback_limit or abs(
+                    estimated_approx - self._target_seconds
+                ) < max((item[0] for item in self._fallback_candidates), default=float("inf")):
+                    plan_fb = self._build_plan(tracks)
+                    dur_fb = estimated_set_duration_seconds(plan_fb, self._cfg)
+                    delta = abs(dur_fb - self._target_seconds)
+                    self._fallback_candidates.append((delta, self._profile_score(plan_fb), plan_fb))
+                    if len(self._fallback_candidates) > self._fallback_limit:
+                        self._fallback_candidates.sort(
+                            key=lambda item: (item[0], -item[1], self._tie_breaker(item[2]))
+                        )
+                        del self._fallback_candidates[self._fallback_limit :]
                 continue
             plan = self._build_plan(tracks)
             duration = estimated_set_duration_seconds(plan, self._cfg)
             if floor(duration + _ROUNDING_TOLERANCE_SECONDS) != self._target_seconds:
+                delta = abs(duration - self._target_seconds)
+                self._fallback_candidates.append((delta, self._profile_score(plan), plan))
+                if len(self._fallback_candidates) > self._fallback_limit:
+                    self._fallback_candidates.sort(
+                        key=lambda item: (item[0], -item[1], self._tie_breaker(item[2]))
+                    )
+                    del self._fallback_candidates[self._fallback_limit :]
                 continue
             self._pending_candidates.append((self._profile_score(plan), plan))
 
     def _all_combinations(self) -> Iterator[tuple[TrackAnalysis, ...]]:
         for size in range(2, len(self._tracks) + 1):
-            minimum_duration = sum(self._track_durations[:size]) - (
-                size - 1
-            ) * self._max_overlap_seconds
-            maximum_duration = sum(self._track_durations[-size:])
-            if minimum_duration - _ROUNDING_TOLERANCE_SECONDS > self._target_seconds:
-                continue
-            if maximum_duration + _ROUNDING_TOLERANCE_SECONDS < self._target_seconds:
-                continue
             yield from combinations(self._tracks, size)
 
     def _build_plan(self, tracks: Sequence[TrackAnalysis]) -> SetPlan:

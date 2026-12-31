@@ -69,3 +69,16 @@ def test_random_profile_resolves_to_one_supported_energy_style() -> None:
     )
 
     assert search.profile in {"warmup", "main", "extreme"}
+
+
+def test_candidate_search_returns_closest_fallback_when_no_exact_match() -> None:
+    tracks = (
+        _track(Path("anchor.mp3"), CamelotKey(8, "A"), 0.4),
+        _track(Path("compatible.mp3"), CamelotKey(9, "A"), 0.6),
+    )
+    cfg = MixerConfig(transition_bars=1)
+    # 300s no coincide al segundo exacto (118s), pero igual debe ofrecer la combinacion cercana.
+    search = BuildSetCandidates(tracks, cfg, 300, CamelotKey(8, "A"), "warmup")
+    batch = search.next_batch(candidate_limit=4, scan_limit=20)
+    assert len(batch.plans) == 1
+    assert batch.plans[0].slots[0].track.camelot == CamelotKey(8, "A")

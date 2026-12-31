@@ -840,7 +840,112 @@ function renderSetPlanner(state) {
     anchor.value = previous;
   }
   anchor.disabled = anchor.options.length === 0;
+  renderCamelotWheel(state);
   updateSetPlanner();
+}
+
+function camelotWedgePath(cx, cy, innerR, outerR, startAngle, endAngle) {
+  const rad = (deg) => (deg - 90) * Math.PI / 180;
+  const x1 = cx + outerR * Math.cos(rad(startAngle));
+  const y1 = cy + outerR * Math.sin(rad(startAngle));
+  const x2 = cx + outerR * Math.cos(rad(endAngle));
+  const y2 = cy + outerR * Math.sin(rad(endAngle));
+  const x3 = cx + innerR * Math.cos(rad(endAngle));
+  const y3 = cy + innerR * Math.sin(rad(endAngle));
+  const x4 = cx + innerR * Math.cos(rad(startAngle));
+  const y4 = cy + innerR * Math.sin(rad(startAngle));
+  return `M${x1.toFixed(2)},${y1.toFixed(2)} A${outerR},${outerR} 0 0,1 ${x2.toFixed(2)},${y2.toFixed(2)} L${x3.toFixed(2)},${y3.toFixed(2)} A${innerR},${innerR} 0 0,0 ${x4.toFixed(2)},${y4.toFixed(2)} Z`;
+}
+
+function renderCamelotWheel(state) {
+  const host = $("#camelot-wheel-container");
+  if (!host) return;
+  const anchorEl = $("#set-anchor");
+  const selectedKey = anchorEl && anchorEl.value ? anchorEl.value : "";
+  const counts = {};
+  const slots = state && Array.isArray(state.slots) ? state.slots : [];
+  for (const slot of slots) {
+    const k = String(slot.camelot || "").toUpperCase();
+    if (k) counts[k] = (counts[k] || 0) + 1;
+  }
+
+  const size = 196;
+  const cx = size / 2;
+  const cy = size / 2;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  svg.setAttribute("class", "camelot-wheel-svg");
+
+  const compatKeys = [];
+  const makeWedge = (num, mode, innerR, outerR, labelR) => {
+    const key = `${num}${mode}`;
+    const startAngle = (num - 1) * 30 - 15;
+    const endAngle = startAngle + 30;
+    const isAnchor = key === selectedKey;
+    const isCompat = Boolean(selectedKey && !isAnchor && camelotCompatible(selectedKey, key));
+    if (isCompat) compatKeys.push(key);
+    const count = counts[key] || 0;
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    g.setAttribute("class", `camelot-wedge${isAnchor ? " is-anchor" : ""}${isCompat ? " is-compat" : ""}${count > 0 ? " has-tracks" : ""}`);
+    g.dataset.camelotKey = key;
+
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", camelotWedgePath(cx, cy, innerR, outerR, startAngle, endAngle));
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = count > 0 ? `${key} · ${count} pista(s)` : `${key} · sin pistas`;
+    path.append(title);
+
+    const midRad = ((startAngle + endAngle) / 2 - 90) * Math.PI / 180;
+    const tx = cx + labelR * Math.cos(midRad);
+    const ty = cy + labelR * Math.sin(midRad);
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", tx.toFixed(1));
+    text.setAttribute("y", ty.toFixed(1));
+    text.setAttribute("class", "camelot-label");
+    text.textContent = count > 0 ? `${key}` : key;
+
+    g.append(path, text);
+    g.addEventListener("click", () => {
+      if (!anchorEl) return;
+      if ([...anchorEl.options].some((opt) => opt.value === key)) {
+        anchorEl.value = key;
+        renderCamelotWheel(appState);
+        updateSetPlanner();
+      } else {
+        notify(`No hay pistas en ${key} en tu biblioteca todavía.`, false);
+      }
+    });
+    return g;
+  };
+
+  for (let n = 1; n <= 12; n += 1) {
+    svg.append(makeWedge(n, "B", 63, 94, 78.5));
+    svg.append(makeWedge(n, "A", 30, 61, 45.5));
+  }
+
+  const centerText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  centerText.setAttribute("x", String(cx));
+  centerText.setAttribute("y", String(cy));
+  centerText.setAttribute("class", "camelot-center-label");
+  centerText.textContent = selectedKey || "KEY";
+  svg.append(centerText);
+
+  host.replaceChildren(svg);
+
+  const badge = $("#camelot-active-badge");
+  if (badge) badge.textContent = selectedKey || "--";
+  const summary = $("#camelot-compat-summary");
+  if (summary) {
+    if (!selectedKey) {
+      summary.textContent = "Importa pistas para resaltar los tonos disponibles y compatibles en la rueda.";
+    } else {
+      const compatInLib = compatKeys.filter((k) => (counts[k] || 0) > 0);
+      const totalCompatTracks = (counts[selectedKey] || 0) + compatInLib.reduce((acc, k) => acc + counts[k], 0);
+      summary.textContent = compatInLib.length
+        ? `${totalCompatTracks} pista(s) compatibles (${[selectedKey, ...compatInLib].join(", ")}).`
+        : `${counts[selectedKey] || 0} pista(s) en ${selectedKey}. Compatibles teóricos: ${compatKeys.join(", ")}.`;
+    }
+  }
 }
 
 function isValidSetDuration() {
@@ -4072,7 +4177,10 @@ function bindEvents() {
   bindEvent("#reanalyze-a", "click", () => reanalyzeTrack("A"));
   bindEvent("#reanalyze-b", "click", () => reanalyzeTrack("B"));
   bindEvent("#set-duration", "input", syncDurationFromInput);
-  bindEvent("#set-anchor", "change", () => updateSetPlanner());
+  bindEvent("#set-anchor", "change", () => {
+    renderCamelotWheel(appState);
+    updateSetPlanner();
+  });
   bindEvent("#wizard-edit", "click", () => resetCandidateDisplay());
   bindEvent("#generate-candidates", "click", searchCandidates);
   bindEvent("#candidate-more", "click", searchMoreCandidates);

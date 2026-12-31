@@ -542,7 +542,7 @@ body.modal-open { overflow: hidden; }
   flex-direction: column;
   gap: 20px;
   width: 100%;
-  max-width: 32rem;
+  max-width: 42rem;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   padding: 24px;
@@ -550,6 +550,41 @@ body.modal-open { overflow: hidden; }
   border-radius: 16px;
   background: var(--apple-surface);
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+}
+.camelot-wheel-container { width: 196px; height: 196px; }
+.camelot-wheel-svg { width: 100%; height: 100%; display: block; }
+.camelot-wedge path {
+  fill: rgba(255, 255, 255, 0.04);
+  stroke: #09090B;
+  stroke-width: 1.5;
+  cursor: pointer;
+  transition: fill 140ms ease, opacity 140ms ease;
+}
+.camelot-wedge.has-tracks path { fill: rgba(255, 255, 255, 0.16); }
+.camelot-wedge.is-compat path { fill: rgba(48, 209, 88, 0.32); stroke: rgba(48, 209, 88, 0.65); }
+.camelot-wedge.is-compat.has-tracks path { fill: rgba(48, 209, 88, 0.58); }
+.camelot-wedge.is-anchor path { fill: #0A84FF; stroke: #5AC8FA; }
+.camelot-wedge:hover path { filter: brightness(1.22); }
+.camelot-label {
+  fill: rgba(255, 255, 255, 0.6);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 8.5px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+.camelot-wedge.has-tracks .camelot-label,
+.camelot-wedge.is-compat .camelot-label,
+.camelot-wedge.is-anchor .camelot-label { fill: #FFFFFF; }
+.camelot-center-label {
+  fill: #F5F5F7;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
 }
 .organize-panel.has-results { max-width: 56rem; }
 .organize-panel:focus { outline: none; }

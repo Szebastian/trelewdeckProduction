@@ -998,7 +998,24 @@
                 <div class="flex flex-col gap-2">
                   <label for="set-anchor" class="text-[11px] font-semibold uppercase tracking-wider text-apple-muted">Tono de referencia (Camelot)</label>
                   <select id="set-anchor" class="w-full rounded-xl bg-apple-bg border border-apple-hairlineStrong px-3.5 py-2 text-[13px] font-mono text-apple-text focus:border-apple-blue focus:ring-0" aria-label="Tono de referencia Camelot"></select>
-                  <p class="text-[11px] text-apple-secondary m-0">El orden comienza desde este tono; se toma de tus pistas analizadas.</p>
+                  <p class="text-[11px] text-apple-secondary m-0">El orden comienza desde este tono; hacé clic en la rueda para ver compatibilidades.</p>
+                </div>
+              </div>
+
+              <!-- 3. Rueda de Camelot interactiva -->
+              <div class="camelot-wheel-panel rounded-xl bg-apple-bg border border-apple-hairline p-4 flex flex-col sm:flex-row items-center gap-5">
+                <div id="camelot-wheel-container" class="camelot-wheel-container shrink-0" aria-label="Rueda de Camelot interactiva"></div>
+                <div class="flex flex-col gap-2 min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-semibold uppercase tracking-wider text-apple-muted">Compatibilidad armónica</span>
+                    <span id="camelot-active-badge" class="px-2 py-0.5 rounded-full bg-apple-blueSoft text-apple-blueText font-mono text-[11px] font-semibold">--</span>
+                  </div>
+                  <p id="camelot-compat-summary" class="text-[12px] text-apple-secondary m-0">Importa pistas para resaltar los tonos disponibles y compatibles en la rueda.</p>
+                  <div class="flex flex-wrap items-center gap-3 text-[11px] text-apple-muted pt-1">
+                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0A84FF]"></span>Ancla</span>
+                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#30D158]"></span>Compatible (±1 / A↔B)</span>
+                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-white/35"></span>En tu biblioteca</span>
+                  </div>
                 </div>
               </div>
 
@@ -1019,7 +1036,7 @@
               <button id="candidate-more" class="ghost-button candidate-more hidden" type="button">Mostrar 2 más</button>
               <span class="flex-1"></span>
               <button id="organize-cancel" type="button" class="px-4 py-2 rounded-full bg-apple-elevated hover:bg-apple-hover text-apple-text text-[12px] font-medium transition-colors">Cancelar</button>
-              <button id="generate-candidates" type="button" disabled class="px-5 py-2 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[12px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Aplicar y Organizar</button>
+              <button id="generate-candidates" type="button" disabled class="px-5 py-2 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[12px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Buscar combinaciones</button>
             </div>
           </div>
         </div>

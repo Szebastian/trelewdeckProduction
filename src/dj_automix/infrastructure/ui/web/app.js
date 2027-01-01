@@ -761,10 +761,21 @@ function api() {
   return window.pywebview.api;
 }
 
+let lastRenderedRevision = -1;
+
 async function invoke(method, ...args) {
   try {
     const result = await api()[method](...args);
-    if (result && Array.isArray(result.slots)) render(result);
+    if (result && Array.isArray(result.slots)) {
+      const revision = result.plan_revision;
+      // Ignora respuestas con una revisi�n del set m�s vieja que la ya
+      // renderizada: evita que un get_state lento pise la propuesta elegida.
+      const stale = typeof revision === "number" && revision < lastRenderedRevision;
+      if (!stale) {
+        if (typeof revision === "number") lastRenderedRevision = revision;
+        render(result);
+      }
+    }
     return result;
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
@@ -4616,7 +4627,12 @@ async function refreshPlayback() {
     playbackView.lastPollPerfMs = performance.now();
     playbackView.latencyMs = Number(live.latency_ms) || 0;
     if (live.automix) appState.automix = live.automix;
-    const stateChanged = deckSignatureOf(appState) !== deckSignature;
+    const planChanged =
+      typeof live.plan_revision === "number"
+      && typeof appState.plan_revision === "number"
+      && live.plan_revision !== appState.plan_revision;
+    const stateChanged =
+      planChanged || deckSignatureOf(appState) !== deckSignature;
     if (stateChanged) {
       await invoke("get_state");
     } else {

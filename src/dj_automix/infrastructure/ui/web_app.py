@@ -273,6 +273,7 @@ class MidiStatePayload(TypedDict):
 class RealtimeState(TypedDict):
     playback: dict[str, PlaybackPayload]
     candidate_preview: CandidatePreviewPayload | None
+    plan_revision: int
     master_levels: list[float]
     latency_ms: float
     messages: list[str]
@@ -297,6 +298,7 @@ class SetSummaryPayload(TypedDict):
 
 class WebState(TypedDict):
     slots: list[SlotPayload]
+    plan_revision: int
     anchor_keys: list[str]
     selected_index: int | None
     selected_pair: list[SlotPayload | None]
@@ -387,6 +389,10 @@ class WebViewApi:
         self._last_update_error: str = ""
         self._pcm_cache: dict[str, tuple[npt.NDArray[np.float32], int]] = {}
         self._window: _FileDialogWindow | None = None
+        # Revisi�n monot�nica del set: incrementa cada vez que el plan cambia,
+        # para que la UI descarte respuestas viejas que lleguen fuera de orden.
+        self._plan_value: SetPlan | None = None
+        self._plan_revision = 0
         self._plan = self._plans.load()
         if self._plan is not None and self._conditioning_is_stale(self._plan):
             self._plan = condition_set_plan(self._plan, cfg)
@@ -415,6 +421,17 @@ class WebViewApi:
 
     def set_window(self, window: _FileDialogWindow) -> None:
         self._window = window
+
+    @property
+    def _plan(self) -> SetPlan | None:
+        # tolerante a fixtures que construyen la API con __new__ (sin __init__)
+        value: SetPlan | None = getattr(self, "_plan_value", None)
+        return value
+
+    @_plan.setter
+    def _plan(self, value: SetPlan | None) -> None:
+        self._plan_value = value
+        self._plan_revision = getattr(self, "_plan_revision", 0) + 1
 
     def get_state(self) -> WebState:
         with self._lock:
@@ -463,6 +480,7 @@ class WebViewApi:
                 ),
                 "selected_index": self._selected_index,
                 "selected_pair": [_safe(selected), _safe(next_slot)],
+                "plan_revision": getattr(self, "_plan_revision", 0),
                 "pending_count": pending_count,
                 "approved_count": total - pending_count,
                 "gate_ready": plan is not None and plan.all_approved and total >= 2,
@@ -484,6 +502,7 @@ class WebViewApi:
             return {
                 "playback": playback,
                 "candidate_preview": candidate_preview,
+                "plan_revision": getattr(self, "_plan_revision", 0),
                 "master_levels": list(self._player.master_levels),
                 "latency_ms": float(getattr(self._player, "output_latency_ms", 0.0)),
                 "messages": messages,

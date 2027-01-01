@@ -65,6 +65,12 @@ def build() -> None:
     )
     icon_arg = [f"--icon={icon_path}"] if icon_path is not None else []
 
+    # Tcl/Tk 9 (Python 3.15): los scripts de Tk quedan sueltos en tcl/tk9.0 y
+    # PyInstaller no los copia. Sin ellos messagebox.showerror no puede abrir el
+    # diálogo de error crítico al arrancar.
+    tk_data_dir = Path(sys.base_prefix) / "tcl" / "tk9.0"
+    tk_arg = [f"--add-data={tk_data_dir};_tk_data"] if tk_data_dir.is_dir() else []
+
     # 1. Build principal: TrelewDeck.exe (--onedir --windowed, sin --splash Tcl/Tk)
     app_args = [
         f"--name={APP_NAME}",
@@ -74,6 +80,7 @@ def build() -> None:
         "--clean",
         *icon_arg,
         f"--add-data={web_assets}",
+        *tk_arg,
         "--collect-all=dj_automix",
         "--collect-all=webview",
         "--collect-submodules=webview",

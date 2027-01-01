@@ -503,6 +503,57 @@ def test_web_api_generates_exact_candidates_and_selects_one(
     api.close()
 
 
+def test_plan_revision_tracks_set_changes_so_ui_can_drop_stale_states(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "store.sqlite"
+    plan_repository = SqlitePlanRepository(db_path)
+    track_repository = SqliteTrackRepository(db_path)
+    tracks = tuple(
+        TrackAnalysis(
+            path=(tmp_path / f"revision-{index}.mp3").resolve(),
+            bpm=120.0,
+            camelot=CamelotKey(8, "A"),
+            energy=0.2 + index * 0.2,
+            duration_beats=122,
+            segments=(
+                Segment(SegmentKind.INTRO, 0, 20),
+                Segment(SegmentKind.BODY, 20, 100),
+                Segment(SegmentKind.OUTRO, 100, 122),
+            ),
+            envelope=(0.5,) * 8,
+        )
+        for index in range(4)
+    )
+    track_repository.save_many(tracks)
+    player = FakePreviewPlayer()
+    monkeypatch.setattr(web_app, "SqlitePlanRepository", lambda: plan_repository)
+    monkeypatch.setattr(web_app, "SqliteTrackRepository", lambda: track_repository)
+    monkeypatch.setattr(web_app, "AudioPreviewPlayer", lambda _cfg: player)
+
+    api = web_app.WebViewApi(MixerConfig(transition_bars=1))
+    initial = api.get_state()
+    first_revision = initial["plan_revision"]
+
+    batch = api.search_set_candidates(4, "8A", "extreme")
+    selected = api.select_set_candidate(
+        batch["search_id"], batch["candidates"][0]["candidate_id"]
+    )
+
+    # Elegir una propuesta cambia el set: la revisión debe crecer para que la
+    # UI descarte cualquier get_state lento que llegue con el plan anterior.
+    assert selected["plan_revision"] > first_revision
+    assert api.get_state()["plan_revision"] == selected["plan_revision"]
+    assert api.get_playback_state()["plan_revision"] == selected["plan_revision"]
+    assert [slot["path"] for slot in selected["slots"]] != [
+        slot["path"] for slot in initial["slots"]
+    ]
+
+    cleared = api.clear_track_list()
+    assert cleared["plan_revision"] > selected["plan_revision"]
+    api.close()
+
+
 def test_candidate_preview_plays_sequentially_and_seeks_without_selecting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

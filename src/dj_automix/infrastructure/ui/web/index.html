@@ -77,7 +77,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20261227-normalized-wave">
+    <link rel="stylesheet" href="style.css?v=20270101-startup-flow">
   </head>
   <body class="bg-apple-bg text-apple-text font-sans antialiased selection:bg-apple-blue/30 selection:text-white prep-mode">
     <div id="app-shell" class="min-h-screen flex flex-col w-full max-w-[1440px] mx-auto px-6 py-5 gap-6">
@@ -136,9 +136,60 @@
         </div>
       </header>
 
+      <!-- 1b. FLUJO GUIADO EN 4 PASOS (Soltar pista → Preparar → Tono → Cabina) -->
+      <nav id="flow-stepper" aria-label="Pasos del set" class="flex flex-wrap items-center gap-1.5 -mt-2 pb-1">
+        <button type="button" data-flow-step="1" aria-current="step" class="flow-step is-active">
+          <span class="flow-step-num">1</span>
+          <span class="flow-step-label">Soltar pista</span>
+        </button>
+        <button type="button" data-flow-step="2" class="flow-step">
+          <span class="flow-step-num">2</span>
+          <span class="flow-step-label">Preparar set</span>
+        </button>
+        <button type="button" data-flow-step="3" class="flow-step">
+          <span class="flow-step-num">3</span>
+          <span class="flow-step-label">Elegir tono inicial</span>
+        </button>
+        <button type="button" data-flow-step="4" class="flow-step">
+          <span class="flow-step-num">4</span>
+          <span class="flow-step-label">Sesión de DJ set</span>
+        </button>
+      </nav>
+
+      <!-- 1c. ETAPA 1: SOLTAR PISTA (pantalla de inicio del flujo) -->
+      <section id="drop-stage" aria-label="Soltar pistas" class="flex-1 flex flex-col items-center justify-center gap-8 p-8 studio-glow">
+        <header class="text-center flex flex-col items-center max-w-2xl gap-3">
+          <h1 class="text-[34px] sm:text-[42px] font-semibold tracking-tight leading-tight text-apple-text">
+            Cabina <span class="text-apple-blueText">open source</span> para DJs.
+          </h1>
+        </header>
+
+        <div id="drop-frame" class="machined-platter w-full max-w-lg rounded-3xl border border-apple-hairlineStrong hover:border-apple-text/25 bg-apple-surface/85 px-10 py-12 flex flex-col items-center text-center gap-6 transition-all duration-300">
+          <div class="w-24 h-24 rounded-full bg-apple-elevated border border-apple-hairline flex items-center justify-center">
+            <span class="material-symbols-outlined text-[44px] text-apple-blue" aria-hidden="true">graphic_eq</span>
+          </div>
+
+          <div class="flex flex-col items-center gap-2">
+            <h2 class="text-[22px] font-semibold tracking-tight text-apple-text">Suelta tus pistas.</h2>
+            <p class="text-sm text-apple-secondary max-w-xs leading-relaxed">Arrastra archivos o carpetas de audio para iniciar tu set.</p>
+          </div>
+
+          <div class="flex flex-col items-center gap-3.5">
+            <button type="button" id="stage-choose-btn" class="inline-flex items-center gap-2 px-7 py-2.5 rounded-full bg-apple-text hover:bg-white text-apple-bg text-sm font-medium transition-all shadow-md">
+              <span>Elegir archivos</span>
+            </button>
+            <p id="stage-status" class="font-mono text-[11px] uppercase tracking-widest text-apple-muted">WAV · FLAC · AIFF · MP3 · M4A</p>
+          </div>
+
+          <button type="button" id="stage-continue" class="hidden inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-apple-blueSoft border border-apple-blue/30 text-apple-blueText text-xs font-medium hover:bg-apple-blue hover:text-white transition-colors">
+            <span id="stage-continue-label">Continuar</span>
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_forward</span>
+          </button>
+        </div>
+      </section>
 
       <!-- 2. MAIN LAYOUT: CLEAN UTILITY RAIL + STUDIO CANVAS -->
-      <div id="prepare-view" class="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 min-w-0">
+      <div id="prepare-view" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 min-w-0">
 
         <!-- Left Utility Rail -->
         <aside class="lg:col-span-3 flex flex-col justify-between gap-6" aria-label="Estado del set y biblioteca">
@@ -1232,6 +1283,6 @@
       </footer>
     </div>
     <script src="live_state.js?v=20261227-list"></script>
-    <script src="app.js?v=20261227-normalized-wave"></script>
+    <script src="app.js?v=20270101-startup-flow"></script>
   </body>
 </html>

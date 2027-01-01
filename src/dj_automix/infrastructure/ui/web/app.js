@@ -798,6 +798,7 @@ function render(state) {
   renderLevels(state.master_levels || [0, 0]);
   renderRecording(state.recording);
   renderMessages(state.messages);
+  syncStageContinue();
 }
 
 function renderRecording(recording) {
@@ -3871,7 +3872,7 @@ function updateMeter(element, level) {
 function switchTab(tab) {
   const isPrepare = tab === "prepare";
   document.body.classList.toggle("prep-mode", isPrepare);
-  $("#prepare-view").classList.toggle("hidden", !isPrepare);
+  syncPrepareView();
   $("#mix-view").classList.toggle("hidden", isPrepare);
   $$("#main-nav button").forEach((btn) => {
     const active = btn.dataset.tab === tab;
@@ -3879,6 +3880,11 @@ function switchTab(tab) {
     btn.setAttribute("aria-pressed", String(active));
   });
   document.title = isPrepare ? "Trelew Deck — Preparación" : "Trelew Deck — Cabina";
+  if (isPrepare) {
+    if (flowStep > 1) updateFlowStep(2);
+  } else {
+    updateFlowStep(4);
+  }
   if (!appState) return;
   if (isPrepare) {
     renderLibrary(appState);
@@ -3890,6 +3896,137 @@ function switchTab(tab) {
     renderWaveforms(appState);
     renderDecks(appState);
   }
+}
+
+/* ==========================================================================
+   Flujo guiado de 4 pasos: ① Soltar pista → ② Preparar → ③ Tono → ④ Cabina
+   ========================================================================== */
+const FLOW_STEP_COUNT = 4;
+const STAGE_STATUS_DEFAULT = "WAV · FLAC · AIFF · MP3 · M4A";
+let flowStep = 1;
+
+function stageHasTracks() {
+  return Boolean(appState && Array.isArray(appState.slots) && appState.slots.length > 0);
+}
+
+function stageTrackLabel(count) {
+  return `${String(count)} pista${count === 1 ? "" : "s"}`;
+}
+
+function syncStageContinue() {
+  const button = $("#stage-continue");
+  if (!button) return;
+  const hasTracks = stageHasTracks();
+  button.classList.toggle("hidden", !hasTracks);
+  const label = $("#stage-continue-label");
+  if (label) {
+    label.textContent = hasTracks
+      ? `Continuar con ${stageTrackLabel(appState.slots.length)}`
+      : "Continuar";
+  }
+  const status = $("#stage-status");
+  if (status) {
+    status.textContent = hasTracks
+      ? `${stageTrackLabel(appState.slots.length)} lista${appState.slots.length === 1 ? "" : "s"} · ${STAGE_STATUS_DEFAULT}`
+      : STAGE_STATUS_DEFAULT;
+  }
+}
+
+function syncPrepareView() {
+  const prepareView = $("#prepare-view");
+  if (!prepareView) return;
+  const prepareRequested = document.body.classList.contains("prep-mode");
+  prepareView.classList.toggle("hidden", !prepareRequested || flowStep === 1);
+}
+
+function updateFlowStep(step) {
+  const target = Number(step);
+  if (!Number.isInteger(target) || target < 1 || target > FLOW_STEP_COUNT) return;
+  flowStep = target;
+
+  $$("#flow-stepper .flow-step").forEach((button) => {
+    const value = Number(button.dataset.flowStep);
+    const active = value === flowStep;
+    button.classList.toggle("is-active", active);
+    button.classList.toggle("is-done", value < flowStep);
+    if (active) button.setAttribute("aria-current", "step");
+    else button.removeAttribute("aria-current");
+  });
+
+  const stage = $("#drop-stage");
+  if (stage) stage.classList.toggle("hidden", flowStep !== 1);
+  syncStageContinue();
+  syncPrepareView();
+}
+
+function advanceFlowAfterImport() {
+  if (flowStep === 1) updateFlowStep(2);
+  else syncStageContinue();
+}
+
+function bindStageDrop() {
+  const stage = $("#drop-stage");
+  if (!stage) return;
+  const frame = $("#drop-frame");
+  const setDragging = (on) => {
+    if (frame) frame.classList.toggle("drag-over", on);
+  };
+  const hasFiles = (event) =>
+    Boolean(event.dataTransfer) && [...event.dataTransfer.types].includes("Files");
+  stage.addEventListener("dragenter", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    setDragging(true);
+  });
+  stage.addEventListener("dragover", (event) => {
+    if (hasFiles(event)) event.preventDefault();
+  });
+  stage.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget && stage.contains(event.relatedTarget)) return;
+    setDragging(false);
+  });
+  stage.addEventListener("drop", (event) => {
+    if (!event.dataTransfer || !event.dataTransfer.files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(false);
+    importDroppedFiles([...event.dataTransfer.files]).catch((error) => {
+      notify(error && error.message ? error.message : String(error), true);
+    });
+  });
+}
+
+function goToFlowStep(step) {
+  const target = Number(step);
+  if (!Number.isInteger(target) || target < 1 || target > FLOW_STEP_COUNT) return;
+  if (target === 1) {
+    updateFlowStep(1);
+    return;
+  }
+  if (target === 4) {
+    switchTab("mix");
+    return;
+  }
+  switchTab("prepare");
+  if (target === 3) openOrganizeDialog();
+  else updateFlowStep(2);
+}
+
+function bindFlowStepper() {
+  const stepper = $("#flow-stepper");
+  if (!stepper) return;
+  $$(".flow-step", stepper).forEach((button) => {
+    button.addEventListener("click", () => goToFlowStep(button.dataset.flowStep));
+  });
+}
+
+function bindStageActions() {
+  bindEvent("#stage-choose-btn", "click", () => {
+    importAudio().catch((error) => {
+      notify(error && error.message ? error.message : String(error), true);
+    });
+  });
+  bindEvent("#stage-continue", "click", () => updateFlowStep(2));
 }
 
 function knobToBackendEq(knobValue) {
@@ -3964,7 +4101,10 @@ function bytesToBase64(bytes) {
 
 async function importAudio() {
   const state = await invoke("import_audio");
-  if (state) resetCandidateDisplay();
+  if (state) {
+    resetCandidateDisplay();
+    advanceFlowAfterImport();
+  }
 }
 
 async function openLogs() {
@@ -4056,6 +4196,7 @@ function openOrganizeDialog() {
   if (!dialog) return;
   dialog.classList.remove("hidden");
   document.body.classList.add("modal-open");
+  updateFlowStep(3);
   updateSetPlanner();
   const panel = $("#organize-panel");
   if (panel) panel.focus({ preventScroll: true });
@@ -4066,6 +4207,7 @@ function closeOrganizeDialog() {
   if (!dialog || dialog.classList.contains("hidden")) return;
   dialog.classList.add("hidden");
   document.body.classList.remove("modal-open");
+  updateFlowStep(2);
   const opener = $("#auto-organize-btn");
   if (opener) opener.focus();
 }
@@ -4523,6 +4665,9 @@ function bindEvents() {
   });
   bindTrackReorder();
   bindDropFeedback();
+  bindFlowStepper();
+  bindStageActions();
+  bindStageDrop();
 }
 
 function setKeyMode(mode) {
@@ -4611,7 +4756,10 @@ async function importDroppedFiles(files) {
     
     if (paths.length) {
       const state = await invoke("organize_paths", paths);
-      if (state) resetCandidateDisplay();
+      if (state) {
+        resetCandidateDisplay();
+        advanceFlowAfterImport();
+      }
     }
   } catch (error) {
     notify(error && error.message ? error.message : "Error al procesar los archivos arrastrados", true);
@@ -4669,6 +4817,8 @@ async function start() {
     switchTab("prepare");
     playbackTimer = window.setInterval(refreshPlayback, 120);
   }
+  // Etapa 1 siempre al iniciar; si ya hay pistas, «Continuar» salta al paso 2.
+  updateFlowStep(1);
 }
 
 /* ==========================================================================

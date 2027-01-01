@@ -2021,3 +2021,96 @@ body.modal-open { overflow: hidden; }
   .logs-actions { width: 100%; }
   .logs-button { flex: 1; }
 }
+
+/* ==========================================================================
+   Flujo guiado de 4 pasos: indicador + Etapa 1 «Soltar pista»
+   ========================================================================== */
+
+/* Indicador de progreso (siempre visible bajo el header) */
+.flow-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px 5px 6px;
+  border: 1px solid var(--apple-hairline);
+  border-radius: 999px;
+  background: var(--apple-surface);
+  color: var(--apple-muted);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.flow-step:hover { background: var(--apple-hover); color: var(--apple-secondary); }
+.flow-step:focus-visible { outline: 2px solid var(--apple-blue); outline-offset: 2px; }
+.flow-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--apple-hairline);
+  border-radius: 50%;
+  background: var(--apple-elevated);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+.flow-step.is-active {
+  border-color: rgba(10, 132, 255, 0.45);
+  background: var(--apple-blue-soft);
+  color: var(--apple-text);
+}
+.flow-step.is-active .flow-step-num {
+  border-color: transparent;
+  background: var(--apple-blue);
+  color: #fff;
+}
+.flow-step.is-done {
+  border-color: rgba(48, 209, 88, 0.35);
+  color: var(--apple-secondary);
+}
+.flow-step.is-done .flow-step-num {
+  border-color: rgba(48, 209, 88, 0.4);
+  background: rgba(48, 209, 88, 0.18);
+  color: var(--apple-green);
+}
+
+/* Etapa 1: plato de drop a pantalla completa */
+.studio-glow {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 0%, rgba(10, 132, 255, 0.14), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 50% 100%, rgba(10, 132, 255, 0.06), transparent 70%);
+}
+.machined-platter {
+  position: relative;
+  background-image: repeating-radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.035) 0 1px,
+    transparent 1px 8px
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+#drop-frame.drag-over {
+  border-color: var(--apple-blue) !important;
+  background-color: rgba(10, 132, 255, 0.12) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 4px rgba(10, 132, 255, 0.18),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+#drop-stage.is-empty .machined-platter { border-style: dashed; }
+
+@media (max-width: 640px) {
+  .flow-step-label { display: none; }
+  .flow-step { padding: 5px; }
+}

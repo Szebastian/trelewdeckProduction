@@ -34,6 +34,7 @@ from ...application.clear_track_list import ClearTrackList
 from ...application.organize_tracks import OrganizeTracks
 from ...application.record_midi_session import DeckState, RecordMidiSession
 from ...application.remove_track import RemoveTrack
+from ...application.rename_set import DEFAULT_SET_NAME, RenameSet
 from ...application.reorder_plan import ReorderPlan
 from ...domain.models import (
     CONDITIONING_SCHEMA_VERSION,
@@ -84,6 +85,7 @@ from ...infrastructure.midi.recorder import JsonlMidiRecorder
 from ...infrastructure.midi.service import MidiService
 from ...infrastructure.persistence import paths
 from ...infrastructure.persistence.file_hash import file_sha256
+from ...infrastructure.persistence.sqlite_meta import SqliteMetaRepository
 from ...infrastructure.persistence.sqlite_plan import SqlitePlanRepository
 from ...infrastructure.persistence.sqlite_store import SqliteTrackRepository
 from ...infrastructure.persistence.sqlite_waveforms import SqliteWaveformRepository
@@ -305,6 +307,7 @@ class WebState(TypedDict):
     pending_count: int
     approved_count: int
     gate_ready: bool
+    set_name: str
     summary: SetSummaryPayload
     transition_keyframes: list[TransitionKeyframePayload]
     playback: dict[str, PlaybackPayload]
@@ -355,6 +358,9 @@ class WebViewApi:
         self._cfg = cfg
         self._plans = SqlitePlanRepository()
         self._tracks = SqliteTrackRepository()
+        self._meta = SqliteMetaRepository()
+        self._renamer = RenameSet(self._meta)
+        self._set_name: str = self._renamer.current()
         self._organizer = OrganizeTracks(
             FfmpegAudioAnalyzer(),
             self._tracks,
@@ -484,6 +490,7 @@ class WebViewApi:
                 "pending_count": pending_count,
                 "approved_count": total - pending_count,
                 "gate_ready": plan is not None and plan.all_approved and total >= 2,
+                "set_name": getattr(self, "_set_name", DEFAULT_SET_NAME),
                 "summary": self._summary_payload(plan),
                 "transition_keyframes": self._transition_keyframes_payload(),
                 "playback": playback,
@@ -708,6 +715,12 @@ class WebViewApi:
     def approve_slot(self, index: int) -> WebState:
         with self._lock:
             self._plan = self._approver.approve(index)
+            return self.get_state()
+
+    def rename_set(self, name: str) -> WebState:
+        """Renombra el set actual y devuelve el estado actualizado."""
+        with self._lock:
+            self._set_name = self._renamer.execute(name)
             return self.get_state()
 
     def preview_slot(self, index: int) -> WebState:

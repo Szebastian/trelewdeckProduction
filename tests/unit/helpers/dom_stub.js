@@ -260,7 +260,10 @@ function loadApp({ missing = [] } = {}) {
   return { sandbox, elements, windowStub, flowSteps };
 }
 
-function makeState(titles, { selectedIndex = 0, energies = null, revision = 1 } = {}) {
+function makeState(
+  titles,
+  { selectedIndex = 0, energies = null, revision = 1, setName = "Set actual" } = {},
+) {
   const slots = titles.map((title, index) => ({
     index,
     title,
@@ -282,6 +285,7 @@ function makeState(titles, { selectedIndex = 0, energies = null, revision = 1 } 
     pending_count: slots.length,
     approved_count: 0,
     gate_ready: false,
+    set_name: setName,
     anchor_keys: ["8A"],
     messages: [],
     master_levels: [0, 0],

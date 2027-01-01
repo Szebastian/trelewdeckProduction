@@ -77,7 +77,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20270101-startup-flow">
+    <link rel="stylesheet" href="style.css?v=20270101-prepare-stage">
   </head>
   <body class="bg-apple-bg text-apple-text font-sans antialiased selection:bg-apple-blue/30 selection:text-white prep-mode">
     <div id="app-shell" class="min-h-screen flex flex-col w-full max-w-[1440px] mx-auto px-6 py-5 gap-6">
@@ -188,6 +188,45 @@
         </div>
       </section>
 
+      <!-- 1d. ETAPA 2: PREPARAR SET (pantalla propia del flujo) -->
+      <section id="prepare-stage" aria-label="Preparar set" class="hidden flex-1 flex flex-col items-center justify-center p-8 studio-glow">
+        <div class="machined-platter w-full max-w-xl rounded-3xl border border-apple-hairlineStrong bg-apple-surface/85 px-8 sm:px-10 py-12 flex flex-col items-center text-center gap-7">
+
+          <div class="flex flex-col items-center gap-5 w-full">
+            <h1 class="text-3xl font-semibold tracking-tight text-apple-text">Prepara tu set.</h1>
+
+            <div class="w-full max-w-md grid grid-cols-3 divide-x divide-apple-hairline rounded-2xl bg-apple-bg/60 border border-apple-hairline py-3.5 px-2">
+              <div class="flex flex-col items-center gap-1 px-2">
+                <span id="stage2-tracks" class="text-xl font-semibold tracking-tight text-apple-text tabular-nums">0</span>
+                <span class="text-[11px] font-medium tracking-wide text-apple-muted">Tracks</span>
+              </div>
+              <div class="flex flex-col items-center gap-1 px-2">
+                <span id="stage2-total" class="text-xl font-semibold tracking-tight text-apple-text tabular-nums">00:00</span>
+                <span class="text-[11px] font-medium tracking-wide text-apple-muted">Minutos totales</span>
+              </div>
+              <div class="flex flex-col items-center gap-1 px-2">
+                <span id="stage2-estimated" class="text-xl font-semibold tracking-tight text-apple-blueText tabular-nums">~0 min</span>
+                <span class="text-[11px] font-medium tracking-wide text-apple-muted">Aprox. con mezclas</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="w-full max-w-sm flex items-center gap-3 rounded-2xl bg-apple-bg/85 border border-apple-hairline focus-within:border-apple-hairlineStrong px-4 py-2.5 transition-colors">
+            <label for="stage2-name-input" class="font-mono text-[10px] uppercase tracking-wider text-apple-muted shrink-0">Nombre</label>
+            <input id="stage2-name-input" type="text" maxlength="64" autocomplete="off" placeholder="Set actual" aria-label="Nombre del DJ set" class="w-full bg-transparent text-xs font-medium text-apple-text placeholder-apple-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue/60 rounded-md">
+          </div>
+
+          <div class="flex flex-col items-center gap-3.5 w-full">
+            <button type="button" id="stage2-continue" disabled class="inline-flex items-center gap-2 px-8 py-3 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-sm font-medium transition-colors shadow-lg disabled:opacity-40 disabled:cursor-not-allowed">
+              <span>Ver combinaciones Camelot</span>
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_forward</span>
+            </button>
+            <button type="button" id="stage2-dashboard" class="text-[12px] font-medium text-apple-secondary hover:text-apple-text transition-colors">Ver biblioteca y curva</button>
+          </div>
+
+        </div>
+      </section>
+
       <!-- 2. MAIN LAYOUT: CLEAN UTILITY RAIL + STUDIO CANVAS -->
       <div id="prepare-view" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 min-w-0">
 
@@ -202,7 +241,7 @@
               <div id="rail-set-item" title="Set actual" class="flex items-center justify-between px-3 py-2 rounded-xl bg-apple-elevated text-apple-text text-[13px] font-medium text-left">
                 <span class="flex items-center gap-2.5 min-w-0">
                   <span id="rail-set-dot" class="w-2 h-2 rounded-full bg-apple-amber shrink-0" aria-hidden="true"></span>
-                  <span class="truncate">Set actual</span>
+                  <span id="rail-set-name" class="truncate">Set actual</span>
                 </span>
                 <span id="rail-set-meta" class="font-mono text-[11px] tabular-nums text-apple-secondary shrink-0">00:00</span>
               </div>
@@ -271,6 +310,11 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
+              <button type="button" id="prepare-summary-btn" title="Volver al resumen del set" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-apple-surface border border-apple-hairline text-[12px] font-medium text-apple-text hover:bg-apple-hover transition-colors">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">dashboard</span>
+                <span>Resumen</span>
+              </button>
+
               <button type="button" id="auto-organize-btn" class="px-4 py-1.5 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors">
                 <span class="material-symbols-outlined text-[16px]" aria-hidden="true">auto_awesome</span>
                 <span id="auto-organize-label">Organizar Set</span>
@@ -1283,6 +1327,6 @@
       </footer>
     </div>
     <script src="live_state.js?v=20261227-list"></script>
-    <script src="app.js?v=20270101-startup-flow"></script>
+    <script src="app.js?v=20270101-prepare-stage"></script>
   </body>
 </html>

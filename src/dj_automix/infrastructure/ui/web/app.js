@@ -799,6 +799,7 @@ function render(state) {
   renderRecording(state.recording);
   renderMessages(state.messages);
   syncStageContinue();
+  syncPrepareStage();
 }
 
 function renderRecording(recording) {
@@ -3216,6 +3217,28 @@ function filteredSlots(slots) {
   });
 }
 
+// Pantalla 2 (Etapa 2 del flujo): métricas, nombre y CTA del resumen.
+function renderPrepareStage(state, summary, count) {
+  setText("#stage2-tracks", String(count));
+  const rawSeconds = state.slots.reduce(
+    (sum, slot) => sum + slot.duration_beats * 60 / slot.bpm,
+    0,
+  );
+  setText("#stage2-total", count ? formatTime(rawSeconds) : "00:00");
+  const approxMinutes = Math.round((summary.estimated_duration_seconds || 0) / 60);
+  setText("#stage2-estimated", `~${approxMinutes} min`);
+  const continueBtn = $("#stage2-continue");
+  if (continueBtn) continueBtn.disabled = count === 0;
+  const nameInput = $("#stage2-name-input");
+  if (nameInput && document.activeElement !== nameInput) {
+    nameInput.value = state.set_name || DEFAULT_SET_NAME;
+  }
+  const setName = state.set_name || DEFAULT_SET_NAME;
+  setText("#hero-set-name", setName);
+  setText("#summary-set-name", setName);
+  setText("#rail-set-name", setName);
+}
+
 function summarizeSet(state) {
   if (state.summary) return state.summary;
   const fallback = {
@@ -3284,6 +3307,7 @@ function renderPrepareSummary(state) {
   if (sidebarGate) {
     sidebarGate.title = `${approved} de ${count} posiciones aprobadas`;
   }
+  renderPrepareStage(state, summary, count);
   if (count === 0) {
     setText("#hero-subtitle", "Importa pistas para analizar BPM, tonalidad y energía.");
     return;
@@ -3903,7 +3927,13 @@ function switchTab(tab) {
    ========================================================================== */
 const FLOW_STEP_COUNT = 4;
 const STAGE_STATUS_DEFAULT = "WAV · FLAC · AIFF · MP3 · M4A";
+const DEFAULT_SET_NAME = "Set actual";
 let flowStep = 1;
+// Sub-estado del paso 2: resumen (pantalla propia) vs. biblioteca/curva.
+let prepareStageOpen = true;
+// El diálogo Organizar Set se superpone a la sección Preparar; al cerrarlo
+// hay que volver al sitio exacto desde el que se abrió (resumen o biblioteca).
+let organizeDialogOpen = false;
 
 function stageHasTracks() {
   return Boolean(appState && Array.isArray(appState.slots) && appState.slots.length > 0);
@@ -3932,11 +3962,47 @@ function syncStageContinue() {
   }
 }
 
+// El paso 3 es el diálogo Organizar Set sobre la misma sección Preparar.
+function inPrepareSection() {
+  return flowStep === 2 || flowStep === 3;
+}
+
+function syncPrepareStage() {
+  const stage = $("#prepare-stage");
+  if (!stage) return;
+  const visible = inPrepareSection() && prepareStageOpen && !organizeDialogOpen;
+  stage.classList.toggle("hidden", !visible);
+}
+
+function setPrepareStage(open) {
+  prepareStageOpen = Boolean(open);
+  syncPrepareStage();
+  syncPrepareView();
+}
+
+// Confirma el nombre editado en la Etapa 2 (Enter o blur del campo).
+function commitStageName() {
+  const input = $("#stage2-name-input");
+  if (!input) return;
+  // Misma normalización que RenameSet: colapsa espacios y recorta los bordes.
+  const value = input.value.trim().replace(/\s+/g, " ");
+  const current = (appState && appState.set_name) || DEFAULT_SET_NAME;
+  if (!value) {
+    input.value = current;
+    return;
+  }
+  if (value === current) return;
+  invoke("rename_set", value);
+}
+
 function syncPrepareView() {
   const prepareView = $("#prepare-view");
   if (!prepareView) return;
   const prepareRequested = document.body.classList.contains("prep-mode");
-  prepareView.classList.toggle("hidden", !prepareRequested || flowStep === 1);
+  prepareView.classList.toggle(
+    "hidden",
+    !(prepareRequested && inPrepareSection() && (!prepareStageOpen || organizeDialogOpen)),
+  );
 }
 
 function updateFlowStep(step) {
@@ -3956,12 +4022,17 @@ function updateFlowStep(step) {
   const stage = $("#drop-stage");
   if (stage) stage.classList.toggle("hidden", flowStep !== 1);
   syncStageContinue();
+  syncPrepareStage();
   syncPrepareView();
 }
 
 function advanceFlowAfterImport() {
-  if (flowStep === 1) updateFlowStep(2);
-  else syncStageContinue();
+  if (flowStep === 1) {
+    prepareStageOpen = true;
+    updateFlowStep(2);
+  } else {
+    syncStageContinue();
+  }
 }
 
 function bindStageDrop() {
@@ -3999,6 +4070,7 @@ function bindStageDrop() {
 function goToFlowStep(step) {
   const target = Number(step);
   if (!Number.isInteger(target) || target < 1 || target > FLOW_STEP_COUNT) return;
+  if (target !== 3) closeOrganizeDialog();
   if (target === 1) {
     updateFlowStep(1);
     return;
@@ -4009,7 +4081,11 @@ function goToFlowStep(step) {
   }
   switchTab("prepare");
   if (target === 3) openOrganizeDialog();
-  else updateFlowStep(2);
+  else {
+    // El paso 2 siempre aterriza en la pantalla de resumen.
+    prepareStageOpen = true;
+    updateFlowStep(2);
+  }
 }
 
 function bindFlowStepper() {
@@ -4026,7 +4102,7 @@ function bindStageActions() {
       notify(error && error.message ? error.message : String(error), true);
     });
   });
-  bindEvent("#stage-continue", "click", () => updateFlowStep(2));
+  bindEvent("#stage-continue", "click", () => goToFlowStep(2));
 }
 
 function knobToBackendEq(knobValue) {
@@ -4196,6 +4272,9 @@ function openOrganizeDialog() {
   if (!dialog) return;
   dialog.classList.remove("hidden");
   document.body.classList.add("modal-open");
+  organizeDialogOpen = true;
+  syncPrepareStage();
+  syncPrepareView();
   updateFlowStep(3);
   updateSetPlanner();
   const panel = $("#organize-panel");
@@ -4207,7 +4286,10 @@ function closeOrganizeDialog() {
   if (!dialog || dialog.classList.contains("hidden")) return;
   dialog.classList.add("hidden");
   document.body.classList.remove("modal-open");
+  organizeDialogOpen = false;
   updateFlowStep(2);
+  syncPrepareStage();
+  syncPrepareView();
   const opener = $("#auto-organize-btn");
   if (opener) opener.focus();
 }
@@ -4290,6 +4372,15 @@ function bindEvents() {
   bindEvent("#auto-organize-btn", "click", openOrganizeDialog);
   bindEvent("#rename-set", "click", openOrganizeDialog);
   bindEvent("#rail-set-item", "click", openOrganizeDialog);
+  bindEvent("#stage2-continue", "click", openOrganizeDialog);
+  bindEvent("#stage2-dashboard", "click", () => setPrepareStage(false));
+  bindEvent("#prepare-summary-btn", "click", () => setPrepareStage(true));
+  bindEvent("#stage2-name-input", "keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    commitStageName();
+  });
+  bindEvent("#stage2-name-input", "blur", commitStageName);
   $$("[data-open-organize]").forEach((button) => {
     button.addEventListener("click", openOrganizeDialog);
   });

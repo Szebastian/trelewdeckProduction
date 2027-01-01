@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from dj_automix.application.rename_set import DEFAULT_SET_NAME
 from dj_automix.domain.models import (
     CamelotKey,
     DomainError,
@@ -20,6 +21,7 @@ from dj_automix.domain.models import (
     TrackAnalysis,
 )
 from dj_automix.infrastructure.persistence import paths
+from dj_automix.infrastructure.persistence.sqlite_meta import SqliteMetaRepository
 from dj_automix.infrastructure.persistence.sqlite_plan import SqlitePlanRepository
 from dj_automix.infrastructure.persistence.sqlite_store import SqliteTrackRepository
 from dj_automix.infrastructure.ui import web_app
@@ -188,6 +190,34 @@ def test_web_api_exposes_selected_pair_and_approval_gate(
     assert "file dialog failed" in log_path.read_text(encoding="utf-8")
     assert "file dialog failed" in api.get_logs()["content"]
     api.close()
+
+
+def test_web_rename_set_persists_and_reaches_the_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan_repository = SqlitePlanRepository(tmp_path / "plan.sqlite")
+    track_repository = SqliteTrackRepository(tmp_path / "plan.sqlite")
+    meta_repository = SqliteMetaRepository(tmp_path / "store.sqlite")
+    monkeypatch.setattr(web_app, "SqlitePlanRepository", lambda: plan_repository)
+    monkeypatch.setattr(web_app, "SqliteTrackRepository", lambda: track_repository)
+    monkeypatch.setattr(web_app, "SqliteMetaRepository", lambda: meta_repository)
+    monkeypatch.setattr(web_app, "AudioPreviewPlayer", lambda _cfg: FakePreviewPlayer())
+    monkeypatch.setattr(paths, "ensure_data_dir", lambda: tmp_path / "application-data")
+
+    api = web_app.WebViewApi(MixerConfig())
+    assert api.get_state()["set_name"] == DEFAULT_SET_NAME
+
+    renamed = api.rename_set("  Sesión   Club Nocturno  ")
+    assert renamed["set_name"] == "Sesión Club Nocturno"
+    assert api.get_state()["set_name"] == "Sesión Club Nocturno"
+
+    # Persiste: una instancia nueva (arranque siguiente) lo ve igual.
+    restarted = web_app.WebViewApi(MixerConfig())
+    assert restarted.get_state()["set_name"] == "Sesión Club Nocturno"
+
+    with pytest.raises(DomainError, match="1 a 64 caracteres"):
+        api.rename_set("   ")
+    assert api.get_state()["set_name"] == "Sesión Club Nocturno"
 
 
 def test_web_slot_payload_exposes_energy_score_breakdown(tmp_path: Path) -> None:

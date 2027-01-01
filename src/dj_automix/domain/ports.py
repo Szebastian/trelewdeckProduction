@@ -63,6 +63,18 @@ class PlanRepository(Protocol):
         ...
 
 
+class MetaRepository(Protocol):
+    """Persistencia de metadatos clave-valor del set (p. ej. su nombre)."""
+
+    def get(self, key: str) -> str | None:
+        """Devuelve el valor guardado para `key` o None si no existe."""
+        ...
+
+    def set(self, key: str, value: str) -> None:
+        """Guarda `value` bajo `key`; sobreescribe el valor anterior."""
+        ...
+
+
 class FeedbackStore(Protocol):
     """Almacen de feedback supervisado (label=1/0) para aprendizaje incremental."""
 

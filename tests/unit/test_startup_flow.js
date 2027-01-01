@@ -102,9 +102,14 @@ test("«Elegir archivos» importa y avanza a la Etapa 2 marcando el paso 1", asy
     "la Etapa 1 se oculta al avanzar",
   );
   assert.equal(
-    elements.get("#prepare-view").classList.contains("hidden"),
+    elements.get("#prepare-stage").classList.contains("hidden"),
     false,
-    "la vista Preparar queda visible",
+    "la Etapa 2 muestra su propia pantalla (AC-1)",
+  );
+  assert.equal(
+    elements.get("#prepare-view").classList.contains("hidden"),
+    true,
+    "el dashboard queda detrás de la pantalla de resumen",
   );
 });
 
@@ -175,9 +180,14 @@ test("clic en el indicador navega a la etapa elegida", async () => {
   flowSteps[1].listeners.click[0]();
   assert.equal(activeStep(flowSteps), 2, "el clic en 2 vuelve a Preparar (AC-7)");
   assert.equal(
-    elements.get("#prepare-view").classList.contains("hidden"),
+    elements.get("#prepare-stage").classList.contains("hidden"),
     false,
-    "la vista Preparar debe estar visible",
+    "la Etapa 2 debe mostrarse de nuevo",
+  );
+  assert.equal(
+    elements.get("#prepare-view").classList.contains("hidden"),
+    true,
+    "el dashboard sigue detrás del resumen",
   );
 });
 

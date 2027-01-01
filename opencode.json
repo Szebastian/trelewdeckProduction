@@ -1,0 +1,82 @@
+{
+    "$schema": "https://opencode.ai/config.json",
+    "instructions": [
+        "AGENTS.md",
+        "harness/README.md"
+    ],
+    "permissions": [
+        {
+            "action": "shell",
+            "resource": "*",
+            "effect": "ask"
+        },
+        {
+            "action": "shell",
+            "resource": "powershell -ExecutionPolicy Bypass -File harness\\verify.ps1*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": ".venv\\Scripts\\pytest.exe*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": ".venv\\Scripts\\ruff.exe*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": ".venv\\Scripts\\mypy.exe*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": "node --check*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": "git status*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": "git diff*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": "git log*",
+            "effect": "allow"
+        },
+        {
+            "action": "shell",
+            "resource": "git commit*",
+            "effect": "deny"
+        },
+        {
+            "action": "shell",
+            "resource": "git push*",
+            "effect": "deny"
+        },
+        {
+            "action": "webfetch",
+            "resource": "*",
+            "effect": "ask"
+        }
+    ],
+    "mcp": {
+        "servers": {
+            "context7": {
+                "type": "remote",
+                "url": "https://mcp.context7.com/mcp",
+                "oauth": false
+            },
+            "deepwiki": {
+                "type": "remote",
+                "url": "https://mcp.deepwiki.com/mcp"
+            }
+        }
+    }
+}

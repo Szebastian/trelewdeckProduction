@@ -56,11 +56,3 @@ secrets.json
 *.DS_Store
 Thumbs.db
 desktop.ini
-
-# Harness local de agentes / SDD: solo en esta máquina, no se publica en GitHub
-harness/
-
-# Instrucciones de agentes (Antigravity / OpenCode / Copilot): solo locales
-AGENTS.md
-opencode.json
-.github/copilot-instructions.md

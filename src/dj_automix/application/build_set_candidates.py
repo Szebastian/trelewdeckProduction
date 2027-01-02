@@ -111,10 +111,9 @@ class BuildSetCandidates:
         if (
             not candidates
             and not self._found_exact
-            and self._complete
             and self._fallback_candidates
         ):
-            # Si no hubo ninguna coincidencia exacta, devolver las combinaciones más cercanas.
+            # Si este barrido no encontró coincidencia exacta, devolver las más cercanas.
             self._fallback_candidates.sort(
                 key=lambda item: (item[0], -item[1], self._tie_breaker(item[2]))
             )
@@ -123,7 +122,7 @@ class BuildSetCandidates:
             return CandidateBatch(
                 plans=tuple(plan for _, _, plan in fallback_slice),
                 scanned_count=self._scanned_count,
-                complete=not self._fallback_candidates,
+                complete=self._complete and not self._fallback_candidates,
             )
         return CandidateBatch(
             plans=tuple(plan for _, plan in candidates),
@@ -184,8 +183,37 @@ class BuildSetCandidates:
             self._pending_candidates.append((self._profile_score(plan), plan))
 
     def _all_combinations(self) -> Iterator[tuple[TrackAnalysis, ...]]:
+        # Primero tamaños cuya duración puede alcanzar exactamente el objetivo.
+        exact_sizes: list[int] = []
+        fallback_sizes: list[int] = []
         for size in range(2, len(self._tracks) + 1):
+            minimum_duration = sum(self._track_durations[:size]) - (
+                size - 1
+            ) * self._max_overlap_seconds
+            maximum_duration = sum(self._track_durations[-size:])
+            if (
+                minimum_duration - _ROUNDING_TOLERANCE_SECONDS <= self._target_seconds
+                <= maximum_duration + _ROUNDING_TOLERANCE_SECONDS
+            ):
+                exact_sizes.append(size)
+            else:
+                fallback_sizes.append(size)
+        for size in exact_sizes:
             yield from combinations(self._tracks, size)
+        if not exact_sizes:
+            # Si ningún tamaño alcanza el objetivo, buscar empezando por los más cercanos.
+            fallback_sizes.sort(
+                key=lambda size: min(
+                    abs(sum(self._track_durations[-size:]) - self._target_seconds),
+                    abs(
+                        sum(self._track_durations[:size])
+                        - (size - 1) * self._max_overlap_seconds
+                        - self._target_seconds
+                    ),
+                )
+            )
+            for size in fallback_sizes:
+                yield from combinations(self._tracks, size)
 
     def _build_plan(self, tracks: Sequence[TrackAnalysis]) -> SetPlan:
         ordered = self._order_from_anchor(tracks)

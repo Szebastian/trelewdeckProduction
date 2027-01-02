@@ -77,7 +77,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20270101-prepare-stage">
+    <link rel="stylesheet" href="style.css?v=20270102-organize-clean">
   </head>
   <body class="bg-apple-bg text-apple-text font-sans antialiased selection:bg-apple-blue/30 selection:text-white prep-mode">
     <div id="app-shell" class="min-h-screen flex flex-col w-full max-w-[1440px] mx-auto px-6 py-5 gap-6">
@@ -1035,105 +1035,108 @@
       </main>
 
 
-      <!-- Organizar Set Configuration Modal -->
-      <section id="organize-dialog" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="organize-title">
-        <div id="organize-panel" class="organize-panel" tabindex="-1">
-          <header class="flex items-start justify-between gap-4">
-            <div class="flex flex-col gap-1">
-              <h2 id="organize-title" class="text-[18px] font-semibold tracking-tight text-apple-text">Organizar Set</h2>
-              <p class="text-[12px] text-apple-secondary">Elige la duración, la curva de energía y busca combinaciones exactas.</p>
+      <!-- Etapa 3: Vista completa «Elige tono inicial y energía» -->
+      <section id="organize-dialog" class="hidden flex-1 flex flex-col items-center justify-start p-8 organize-fullscreen" aria-labelledby="organize-title">
+        <div id="organize-panel" class="organize-panel organize-stage w-full max-w-7xl flex flex-col gap-5" tabindex="-1">
+          <header class="flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <button type="button" id="organize-close" aria-label="Volver a preparación" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-apple-elevated hover:bg-apple-hover border border-apple-hairline text-[11px] font-mono uppercase tracking-wider text-apple-secondary hover:text-apple-text transition-colors shrink-0">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_back</span>
+                <span>Volver</span>
+              </button>
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <h2 id="organize-title" class="text-[22px] font-semibold tracking-tight text-apple-text m-0">Elige tono inicial y energía</h2>
+                <p id="organize-context" class="organize-context">Sin pistas</p>
+              </div>
             </div>
-            <button type="button" id="organize-close" aria-label="Cerrar ventana" class="w-8 h-8 rounded-full bg-apple-elevated text-apple-secondary hover:text-apple-text flex items-center justify-center transition-colors shrink-0">
-              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
-            </button>
           </header>
 
-          <div id="set-planner" class="set-planner">
-            <div id="set-wizard" class="flex flex-col gap-5">
-              <!-- 1. Estrategia de Curva -->
-              <div class="flex flex-col gap-2">
-                <span class="text-[11px] font-semibold uppercase tracking-wider text-apple-muted">Estrategia de energía</span>
-                <div class="grid grid-cols-2 gap-2.5" role="group" aria-label="Estrategia de energía">
-                  <button type="button" data-modal-mode="warmup" aria-pressed="true" class="modal-mode-btn is-active rounded-xl p-3 text-left transition-colors flex flex-col gap-0.5">
-                    <span class="text-[13px] font-semibold text-apple-text">Calentamiento</span>
-                    <span class="text-[11px] text-apple-secondary">Curva progresiva y suave</span>
-                  </button>
-                  <button type="button" data-modal-mode="main" aria-pressed="false" class="modal-mode-btn rounded-xl p-3 text-left transition-colors flex flex-col gap-0.5">
-                    <span class="text-[13px] font-semibold text-apple-text">Pico de Club</span>
-                    <span class="text-[11px] text-apple-secondary">Sube hacia el clímax</span>
-                  </button>
-                  <button type="button" data-modal-mode="extreme" aria-pressed="false" class="modal-mode-btn rounded-xl p-3 text-left transition-colors flex flex-col gap-0.5">
-                    <span class="text-[13px] font-semibold text-apple-text">Extremo</span>
-                    <span class="text-[11px] text-apple-secondary">Alta intensidad sostenida</span>
-                  </button>
-                  <button type="button" data-modal-mode="random" aria-pressed="false" class="modal-mode-btn rounded-xl p-3 text-left transition-colors flex flex-col gap-0.5">
-                    <span class="text-[13px] font-semibold text-apple-text">Aleatorio</span>
-                    <span class="text-[11px] text-apple-secondary">Elige una curva al azar</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- 2. Duración objetivo y tono de referencia -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="flex flex-col gap-2">
-                  <label for="set-duration" class="text-[11px] font-semibold uppercase tracking-wider text-apple-muted">Duración objetivo</label>
-                  <div class="relative">
-                    <input id="set-duration" type="number" min="1" max="720" step="1" value="60" inputmode="numeric" aria-label="Duración en minutos" aria-describedby="set-duration-error" class="w-full rounded-xl bg-apple-bg border border-apple-hairlineStrong pl-3.5 pr-12 py-2 text-[13px] font-mono tabular-nums text-apple-text focus:border-apple-blue focus:ring-0">
-                    <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-mono text-apple-muted pointer-events-none">min</span>
-                  </div>
+          <div id="set-planner" class="set-planner flex flex-col gap-5">
+            <!-- Fila compacta: duración + estrategia + búsqueda -->
+            <div id="organize-controls" class="organize-controls flex flex-wrap items-end gap-4 p-4 border border-apple-hairline rounded-2xl bg-black/40">
+              <div class="organize-control flex flex-col gap-2">
+                <span class="organize-control-label text-[10px] font-mono uppercase tracking-widest text-apple-muted">Duración</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <input id="set-duration" type="number" min="1" max="720" step="1" value="60" inputmode="numeric" aria-label="Duración en minutos" aria-describedby="set-duration-error" class="organize-duration-input w-16 rounded-lg bg-apple-bg border border-apple-hairlineStrong px-2.5 py-1.5 text-[12px] font-mono tabular-nums text-apple-text focus:border-apple-blue focus:ring-0">
+                  <span class="text-[11px] font-mono text-apple-muted pointer-events-none">min</span>
                   <div class="inline-flex items-center p-1 rounded-full bg-apple-bg border border-apple-hairline" role="group" aria-label="Duraciones frecuentes">
+                    <button id="dur-auto-btn" type="button" data-duration="auto" aria-pressed="true" class="dur-btn is-active flex-1 px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors">Auto</button>
                     <button type="button" data-duration="30" aria-pressed="false" class="dur-btn flex-1 px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors">30 min</button>
-                    <button type="button" data-duration="60" aria-pressed="true" class="dur-btn is-active flex-1 px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors">60 min</button>
+                    <button type="button" data-duration="60" aria-pressed="false" class="dur-btn flex-1 px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors">60 min</button>
                     <button type="button" data-duration="90" aria-pressed="false" class="dur-btn flex-1 px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors">90 min</button>
                     <button type="button" data-duration="120" aria-pressed="false" class="dur-btn flex-1 px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors">120 min</button>
                   </div>
-                  <p id="set-duration-error" class="wizard-inline-error" aria-live="polite" hidden>Ingresa un número entero entre 1 y 720 minutos.</p>
                 </div>
+                <p id="set-duration-error" class="wizard-inline-error text-[10px] text-apple-red" aria-live="polite" hidden>Ingresa un número entero entre 1 y 720 minutos.</p>
+              </div>
 
-                <div class="flex flex-col gap-2">
-                  <label for="set-anchor" class="text-[11px] font-semibold uppercase tracking-wider text-apple-muted">Tono de referencia (Camelot)</label>
-                  <select id="set-anchor" class="w-full rounded-xl bg-apple-bg border border-apple-hairlineStrong px-3.5 py-2 text-[13px] font-mono text-apple-text focus:border-apple-blue focus:ring-0" aria-label="Tono de referencia Camelot"></select>
-                  <p class="text-[11px] text-apple-secondary m-0">El orden comienza desde este tono; hacé clic en la rueda para ver compatibilidades.</p>
+              <div class="organize-control flex flex-col gap-2">
+                <span class="organize-control-label text-[10px] font-mono uppercase tracking-widest text-apple-muted">Estrategia</span>
+                <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Estrategia de energía">
+                  <button type="button" data-modal-mode="warmup" aria-pressed="true" title="Curva progresiva y suave" class="modal-mode-btn is-active px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors">Calentamiento</button>
+                  <button type="button" data-modal-mode="main" aria-pressed="false" title="Sube hacia el clímax" class="modal-mode-btn px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors">Pico de Club</button>
+                  <button type="button" data-modal-mode="extreme" aria-pressed="false" title="Alta intensidad sostenida" class="modal-mode-btn px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors">Extremo</button>
+                  <button type="button" data-modal-mode="random" aria-pressed="false" title="Elige una curva al azar" class="modal-mode-btn px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors">Aleatorio</button>
                 </div>
               </div>
 
-              <!-- 3. Rueda de Camelot interactiva -->
-              <div class="camelot-wheel-panel rounded-xl bg-apple-bg border border-apple-hairline p-4 flex flex-col sm:flex-row items-center gap-5">
-                <div id="camelot-wheel-container" class="camelot-wheel-container shrink-0" aria-label="Rueda de Camelot interactiva"></div>
-                <div class="flex flex-col gap-2 min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[11px] font-semibold uppercase tracking-wider text-apple-muted">Compatibilidad armónica</span>
-                    <span id="camelot-active-badge" class="px-2 py-0.5 rounded-full bg-apple-blueSoft text-apple-blueText font-mono text-[11px] font-semibold">--</span>
-                  </div>
-                  <p id="camelot-compat-summary" class="text-[12px] text-apple-secondary m-0">Importa pistas para resaltar los tonos disponibles y compatibles en la rueda.</p>
-                  <div class="flex flex-wrap items-center gap-3 text-[11px] text-apple-muted pt-1">
-                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0A84FF]"></span>Ancla</span>
-                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#30D158]"></span>Compatible (±1 / A↔B)</span>
-                    <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-white/35"></span>En tu biblioteca</span>
-                  </div>
-                </div>
-              </div>
-
-              <p id="organize-hint" class="organize-hint" hidden>Importa al menos 2 pistas para organizar el set. El tono de referencia se detecta automáticamente.</p>
-            </div>
-
-            <div id="candidate-summary" class="candidate-summary hidden">
-              <span id="candidate-summary-text"></span>
-              <button id="wizard-edit" class="ghost-button" type="button">
-                <span class="material-symbols-outlined" aria-hidden="true">tune</span>
-                Ajustar búsqueda
-              </button>
-            </div>
-            <p id="candidate-status" class="candidate-status" aria-live="polite"></p>
-            <div id="candidate-results" class="candidate-results"></div>
-
-            <div class="organize-footer">
-              <button id="candidate-more" class="ghost-button candidate-more hidden" type="button">Mostrar 2 más</button>
               <span class="flex-1"></span>
-              <button id="organize-cancel" type="button" class="px-4 py-2 rounded-full bg-apple-elevated hover:bg-apple-hover text-apple-text text-[12px] font-medium transition-colors">Cancelar</button>
-              <button id="generate-candidates" type="button" disabled class="px-5 py-2 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[12px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Buscar combinaciones</button>
+
+              <div class="flex items-center gap-2">
+                <button id="candidate-more" class="ghost-button candidate-more hidden" type="button">Mostrar 2 más</button>
+                <button id="generate-candidates" type="button" disabled class="px-5 py-2 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[12px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-md">Buscar</button>
+              </div>
+            </div>
+
+            <!-- Cuerpo: rueda (izquierda) + propuestas (derecha) -->
+            <div class="organize-body flex gap-6 items-start min-w-0">
+              <aside class="organize-wheel flex flex-col gap-4 w-72 shrink-0 p-4 border border-apple-hairline rounded-2xl bg-black/40" aria-label="Tono inicial en la rueda de Camelot">
+                <div class="organize-wheel-head flex items-center justify-between gap-2">
+                  <span class="organize-control-label text-[10px] font-mono uppercase tracking-widest text-apple-muted">Camelot</span>
+                  <span id="camelot-active-badge" class="px-2 py-0.5 rounded-full bg-apple-blueSoft text-apple-blueText font-mono text-[10px] font-semibold tabular-nums">Sin tono</span>
+                </div>
+                <div class="camelot-wheel-stage relative w-60 h-60 mx-auto flex items-center justify-center">
+                  <div id="camelot-wheel-container" class="camelot-wheel-container w-full h-auto aspect-square" aria-label="Rueda de Camelot interactiva"></div>
+                  <div class="camelot-hub absolute w-16 h-16 rounded-full bg-apple-surface border border-apple-hairlineStrong flex flex-col items-center justify-center pointer-events-none shadow-xl" aria-hidden="true">
+                    <span id="hub-key" class="camelot-hub-key font-mono font-semibold text-base text-apple-text">--</span>
+                    <span id="hub-note" class="camelot-hub-note mt-1 font-mono font-medium text-[10px] text-apple-secondary">--</span>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-2 pt-2 border-t border-apple-hairline">
+                  <label for="set-anchor" class="organize-control-label text-[10px] font-mono uppercase tracking-widest text-apple-muted">Tono</label>
+                  <select id="set-anchor" class="w-full rounded-xl bg-apple-bg border border-apple-hairlineStrong px-3 py-2 text-[13px] font-mono text-apple-text focus:border-apple-blue focus:ring-0" aria-label="Tono de referencia Camelot"></select>
+                </div>
+                <p id="camelot-compat-summary" class="text-[11px] leading-relaxed text-apple-secondary m-0">Elegí un tono iluminado</p>
+                <div class="organize-legend flex flex-wrap gap-x-3 gap-y-1.5 pt-3 border-t border-apple-hairline text-[10px] text-apple-muted">
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0A84FF]"></span>Inicio</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#30D158]"></span>Compatible</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#5AC8FA]"></span>Biblioteca</span>
+                </div>
+              </aside>
+
+              <div class="organize-results flex flex-col gap-4 flex-1 min-w-0">
+                <p id="organize-hint" class="organize-hint text-[13px] text-apple-secondary italic" hidden>Importá al menos 2 pistas.</p>
+                <p id="candidate-status" class="candidate-status text-[11px] font-mono text-apple-muted uppercase tracking-wide" aria-live="polite"></p>
+                <div id="candidate-empty" class="candidate-empty flex flex-col items-center gap-2 p-12 border border-dashed border-apple-hairlineStrong rounded-2xl bg-black/20 text-center text-apple-muted">
+                  <span class="material-symbols-outlined text-[32px]" aria-hidden="true">travel_explore</span>
+                  <p id="candidate-empty-title" class="candidate-empty-title m-0 text-sm font-semibold text-apple-text">Elegí un tono inicial</p>
+                  <p id="candidate-empty-text" class="candidate-empty-text m-0 text-xs leading-relaxed max-w-sm">Tocá un tono iluminado en la rueda.</p>
+                </div>
+                <div id="candidate-results" class="candidate-results grid grid-cols-1 xl:grid-cols-2 gap-4" role="radiogroup" aria-label="Combinaciones Camelot"></div>
+              </div>
             </div>
           </div>
+
+          <footer class="organize-footer flex items-center justify-between gap-4 mt-auto pt-5 border-t border-apple-hairline">
+            <p id="selection-summary" class="selection-summary text-[11px] font-mono text-apple-secondary" aria-live="polite">Sin tono</p>
+            <div class="flex items-center gap-3">
+              <button id="organize-cancel" type="button" class="px-5 py-2 rounded-full bg-apple-elevated hover:bg-apple-hover text-apple-text text-[12px] font-medium transition-colors">Cancelar</button>
+              <button id="candidate-apply" type="button" disabled class="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[13px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-lg">
+                <span>Organizar DJ Set</span>
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_forward</span>
+              </button>
+            </div>
+          </footer>
         </div>
       </section>
 
@@ -1327,6 +1330,6 @@
       </footer>
     </div>
     <script src="live_state.js?v=20261227-list"></script>
-    <script src="app.js?v=20270101-prepare-stage"></script>
+    <script src="app.js?v=20270102-organize-clean"></script>
   </body>
 </html>

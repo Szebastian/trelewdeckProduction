@@ -61,9 +61,12 @@ let playbackTimer = 0;
 let selectedKeyMode = "alpha";
 let activeEnergyProfile = "warmup";
 let targetDurationMinutes = DEFAULT_TARGET_MINUTES;
+let durationAutoMode = true;
 let started = false;
 let candidateSearchId = null;
 let candidateSearchRunning = false;
+let candidateSearchSeq = 0;
+let candidateSearchTimer = 0;
 let dragSourceIndex = null;
 let liveTableSignature = "";
 let deckSignature = "";
@@ -838,22 +841,108 @@ function profileLabel(profile) {
   return ENERGY_PROFILE_LABELS[profile] || "";
 }
 
+function computeAvailableSetMinutes(state) {
+  const target = state || appState;
+  const slots = target && Array.isArray(target.slots) ? target.slots : [];
+  if (!slots.length) return DEFAULT_TARGET_MINUTES;
+  const summary = summarizeSet(target);
+  const seconds = Number(summary && summary.estimated_duration_seconds) || 0;
+  if (seconds <= 0) return DEFAULT_TARGET_MINUTES;
+  return Math.max(1, Math.min(MAX_SET_MINUTES, Math.round(seconds / 60)));
+}
+
+function collectCamelotCounts(state) {
+  const counts = {};
+  const target = state || appState;
+  const slots = target && Array.isArray(target.slots) ? target.slots : [];
+  for (const slot of slots) {
+    const k = String(slot.camelot || "").toUpperCase();
+    if (k) counts[k] = (counts[k] || 0) + 1;
+  }
+  const anchorKeys = target && Array.isArray(target.anchor_keys) ? target.anchor_keys : [];
+  for (const rawKey of anchorKeys) {
+    const k = String(rawKey || "").toUpperCase();
+    if (k && !counts[k]) counts[k] = 0;
+  }
+  return counts;
+}
+
+function sortCamelotKeys(keys) {
+  return [...keys].sort((left, right) => {
+    const leftNum = Number.parseInt(left, 10) || 0;
+    const rightNum = Number.parseInt(right, 10) || 0;
+    if (leftNum !== rightNum) return leftNum - rightNum;
+    return left.slice(-1).localeCompare(right.slice(-1));
+  });
+}
+
+function scheduleLiveCandidateSearch(delayMs = 0) {
+  if (candidateSearchTimer) {
+    clearTimeout(candidateSearchTimer);
+    candidateSearchTimer = 0;
+  }
+  if (!organizeDialogOpen) return;
+  const hasTracks = Boolean(appState && Array.isArray(appState.slots) && appState.slots.length >= 2);
+  const anchor = $("#set-anchor");
+  if (!hasTracks || !anchor || !anchor.value || !isValidSetDuration()) return;
+  if (!window.pywebview || !window.pywebview.api) return;
+  if (delayMs > 0) {
+    candidateSearchTimer = setTimeout(() => {
+      candidateSearchTimer = 0;
+      searchCandidates();
+    }, delayMs);
+    return;
+  }
+  searchCandidates();
+}
+
+function selectCamelotAnchor(key, triggerSearch = true) {
+  const anchorEl = $("#set-anchor");
+  if (!anchorEl) return false;
+  const normalized = String(key || "").toUpperCase();
+  const hasOption = [...anchorEl.options].some((opt) => opt.value === normalized && !opt.disabled);
+  if (!hasOption) {
+    notify(`Sin pistas en ${normalized}.`, false);
+    return false;
+  }
+  anchorEl.value = normalized;
+  renderCamelotWheel(appState);
+  resetCandidateDisplay();
+  renderSelectionSummary();
+  if (triggerSearch && organizeDialogOpen) scheduleLiveCandidateSearch(0);
+  return true;
+}
+
 function renderSetPlanner(state) {
   const anchor = $("#set-anchor");
   if (!anchor) return;
+  const counts = collectCamelotCounts(state);
+  const availableKeys = sortCamelotKeys(Object.keys(counts).filter((key) => counts[key] > 0));
   const previous = anchor.value;
   anchor.replaceChildren();
-  for (const key of state.anchor_keys || []) {
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Elegí un tono";
+  placeholder.disabled = true;
+  anchor.append(placeholder);
+  for (const key of availableKeys) {
     const option = document.createElement("option");
     option.value = key;
-    option.textContent = key;
+    const note = CAMELOT_NOTES[key] || "";
+    option.textContent = `${key}${note ? ` · ${note}` : ""}`;
     anchor.append(option);
   }
-  if ([...anchor.options].some((option) => option.value === previous)) {
-    anchor.value = previous;
+  // Sin tono elegido no hay gráficos: el placeholder queda seleccionado.
+  anchor.value = availableKeys.includes(previous) ? previous : "";
+  anchor.disabled = availableKeys.length === 0;
+  if (durationAutoMode && state && Array.isArray(state.slots) && state.slots.length > 0) {
+    const autoMinutes = computeAvailableSetMinutes(state);
+    targetDurationMinutes = autoMinutes;
+    const durationInput = $("#set-duration");
+    if (durationInput) durationInput.value = String(autoMinutes);
   }
-  anchor.disabled = anchor.options.length === 0;
   renderCamelotWheel(state);
+  if (!anchor.value) resetCandidateDisplay();
   updateSetPlanner();
 }
 
@@ -874,17 +963,13 @@ function renderCamelotWheel(state) {
   const host = $("#camelot-wheel-container");
   if (!host) return;
   const anchorEl = $("#set-anchor");
-  const selectedKey = anchorEl && anchorEl.value ? anchorEl.value : "";
-  const counts = {};
-  const slots = state && Array.isArray(state.slots) ? state.slots : [];
-  for (const slot of slots) {
-    const k = String(slot.camelot || "").toUpperCase();
-    if (k) counts[k] = (counts[k] || 0) + 1;
-  }
+  const selectedKey = anchorEl && anchorEl.value ? anchorEl.value.toUpperCase() : "";
+  const counts = collectCamelotCounts(state);
+  const availableKeys = sortCamelotKeys(Object.keys(counts).filter((key) => counts[key] > 0));
 
-  const size = 196;
-  const cx = size / 2;
-  const cy = size / 2;
+  const size = 240;
+  const cx = 120;
+  const cy = 120;
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
   svg.setAttribute("class", "camelot-wheel-svg");
@@ -898,14 +983,22 @@ function renderCamelotWheel(state) {
     const isCompat = Boolean(selectedKey && !isAnchor && camelotCompatible(selectedKey, key));
     if (isCompat) compatKeys.push(key);
     const count = counts[key] || 0;
+    const hasTracks = count > 0;
+    const note = CAMELOT_NOTES[key] || "";
     const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    g.setAttribute("class", `camelot-wedge${isAnchor ? " is-anchor" : ""}${isCompat ? " is-compat" : ""}${count > 0 ? " has-tracks" : ""}`);
+    g.setAttribute("role", "button");
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("aria-pressed", String(isAnchor));
+    g.setAttribute("aria-label", `Tono ${key}${note ? ` (${note})` : ""}${count > 0 ? `, ${count} pistas` : ""}`);
+    g.setAttribute("class", `camelot-wedge${isAnchor ? " is-anchor" : ""}${isCompat ? " is-compat" : ""}${hasTracks ? " has-tracks" : ""}`);
     g.dataset.camelotKey = key;
 
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", camelotWedgePath(cx, cy, innerR, outerR, startAngle, endAngle));
+    path.setAttribute("d", camelotWedgePath(cx, cy, innerR, outerR, startAngle + 0.8, endAngle - 0.8));
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    title.textContent = count > 0 ? `${key} · ${count} pista(s)` : `${key} · sin pistas`;
+    title.textContent = count > 0
+      ? `${key}${note ? ` (${note})` : ""} · ${count} pista(s)`
+      : (hasTracks ? `${key}${note ? ` (${note})` : ""} · disponible` : `${key}${note ? ` (${note})` : ""} · sin pistas`);
     path.append(title);
 
     const midRad = ((startAngle + endAngle) / 2 - 90) * Math.PI / 180;
@@ -913,50 +1006,56 @@ function renderCamelotWheel(state) {
     const ty = cy + labelR * Math.sin(midRad);
     const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
     text.setAttribute("x", tx.toFixed(1));
-    text.setAttribute("y", ty.toFixed(1));
+    text.setAttribute("y", (count > 0 ? ty - 3.6 : ty).toFixed(1));
     text.setAttribute("class", "camelot-label");
-    text.textContent = count > 0 ? `${key}` : key;
+    text.textContent = key;
 
     g.append(path, text);
-    g.addEventListener("click", () => {
-      if (!anchorEl) return;
-      if ([...anchorEl.options].some((opt) => opt.value === key)) {
-        anchorEl.value = key;
-        renderCamelotWheel(appState);
-        updateSetPlanner();
-      } else {
-        notify(`No hay pistas en ${key} en tu biblioteca todavía.`, false);
+    if (count > 0) {
+      const countText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      countText.setAttribute("x", tx.toFixed(1));
+      countText.setAttribute("y", (ty + 5.2).toFixed(1));
+      countText.setAttribute("class", "camelot-count");
+      countText.textContent = String(count);
+      g.append(countText);
+    }
+
+    const selectHandler = () => {
+      selectCamelotAnchor(key, true);
+    };
+    g.addEventListener("click", selectHandler);
+    g.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectHandler();
       }
     });
     return g;
   };
 
   for (let n = 1; n <= 12; n += 1) {
-    svg.append(makeWedge(n, "B", 63, 94, 78.5));
-    svg.append(makeWedge(n, "A", 30, 61, 45.5));
+    svg.append(makeWedge(n, "B", 76, 112, 94));
+    svg.append(makeWedge(n, "A", 40, 74, 57));
   }
-
-  const centerText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-  centerText.setAttribute("x", String(cx));
-  centerText.setAttribute("y", String(cy));
-  centerText.setAttribute("class", "camelot-center-label");
-  centerText.textContent = selectedKey || "KEY";
-  svg.append(centerText);
 
   host.replaceChildren(svg);
 
   const badge = $("#camelot-active-badge");
-  if (badge) badge.textContent = selectedKey || "--";
+  if (badge) badge.textContent = selectedKey ? `Inicio ${selectedKey}` : "Sin tono";
+  const hubKey = $("#hub-key");
+  if (hubKey) hubKey.textContent = selectedKey || "--";
+  const hubNote = $("#hub-note");
+  if (hubNote) hubNote.textContent = selectedKey ? (CAMELOT_NOTES[selectedKey] || "") : "--";
   const summary = $("#camelot-compat-summary");
   if (summary) {
     if (!selectedKey) {
-      summary.textContent = "Importa pistas para resaltar los tonos disponibles y compatibles en la rueda.";
+      summary.textContent = availableKeys.length ? "Elegí un tono iluminado" : "Sin tonos en la biblioteca";
     } else {
       const compatInLib = compatKeys.filter((k) => (counts[k] || 0) > 0);
-      const totalCompatTracks = (counts[selectedKey] || 0) + compatInLib.reduce((acc, k) => acc + counts[k], 0);
+      const totalCompatTracks = (counts[selectedKey] || 0) + compatInLib.reduce((acc, k) => acc + (counts[k] || 0), 0);
       summary.textContent = compatInLib.length
-        ? `${totalCompatTracks} pista(s) compatibles (${[selectedKey, ...compatInLib].join(", ")}).`
-        : `${counts[selectedKey] || 0} pista(s) en ${selectedKey}. Compatibles teóricos: ${compatKeys.join(", ")}.`;
+        ? `${totalCompatTracks} pistas compatibles`
+        : `${counts[selectedKey] || 0} pistas en ${selectedKey}`;
     }
   }
 }
@@ -969,8 +1068,18 @@ function isValidSetDuration() {
 }
 
 function updateDurationPills() {
+  const autoBtn = $("#dur-auto-btn");
+  if (autoBtn) {
+    const autoMinutes = appState && Array.isArray(appState.slots) && appState.slots.length > 0
+      ? computeAvailableSetMinutes(appState)
+      : null;
+    autoBtn.textContent = autoMinutes ? `Auto (${autoMinutes}m)` : "Auto";
+  }
   $$(".dur-btn").forEach((pill) => {
-    const active = Number(pill.dataset.duration) === targetDurationMinutes;
+    const raw = pill.dataset.duration;
+    const active = raw === "auto"
+      ? durationAutoMode
+      : (!durationAutoMode && Number(raw) === targetDurationMinutes);
     pill.classList.toggle("is-active", active);
     pill.setAttribute("aria-pressed", String(active));
   });
@@ -1013,61 +1122,229 @@ function updateSetPlanner() {
   }
   updateDurationPills();
   updateProfileButtons();
+  renderOrganizeContext();
 }
 
-function applyDurationPreset(duration) {
-  if (!Number.isInteger(duration) || duration < 1 || duration > MAX_SET_MINUTES) return;
-  targetDurationMinutes = duration;
+function applyDurationPreset(rawDuration) {
+  if (rawDuration === "auto") {
+    durationAutoMode = true;
+    targetDurationMinutes = computeAvailableSetMinutes(appState);
+  } else {
+    const duration = Number(rawDuration);
+    if (!Number.isInteger(duration) || duration < 1 || duration > MAX_SET_MINUTES) return;
+    durationAutoMode = false;
+    targetDurationMinutes = duration;
+  }
   const input = $("#set-duration");
-  if (input) input.value = String(duration);
+  if (input) input.value = String(targetDurationMinutes);
   updateSetPlanner();
+  renderOrganizeContext();
+  renderSelectionSummary();
   if (appState) renderPrepareSummary(appState);
+  if (organizeDialogOpen) scheduleLiveCandidateSearch(0);
 }
 
 function syncDurationFromInput() {
   const input = $("#set-duration");
   if (!input) return;
   const duration = Number(input.value);
+  durationAutoMode = false;
   if (isValidSetDuration()) targetDurationMinutes = duration;
   updateSetPlanner();
+  renderOrganizeContext();
+  renderSelectionSummary();
   if (appState) renderPrepareSummary(appState);
+  if (organizeDialogOpen && isValidSetDuration()) scheduleLiveCandidateSearch(220);
 }
 
 function selectEnergyProfile(profile, openModal) {
   if (!profileLabel(profile)) return;
   activeEnergyProfile = profile;
   updateSetPlanner();
-  if (!openModal) return;
+  if (!openModal) {
+    if (organizeDialogOpen) scheduleLiveCandidateSearch(0);
+    return;
+  }
   resetCandidateDisplay();
   openOrganizeDialog();
 }
 
 function resetCandidateDisplay() {
   candidateSearchId = null;
-  $("#candidate-results").replaceChildren();
-  $("#candidate-status").textContent = "";
-  $("#candidate-more").classList.add("hidden");
-  $("#candidate-summary").classList.add("hidden");
-  $("#set-wizard").classList.remove("hidden");
-  const panel = $("#organize-panel");
-  if (panel) panel.classList.remove("has-results");
+  const results = $("#candidate-results");
+  if (results) results.replaceChildren();
+  const status = $("#candidate-status");
+  if (status) status.textContent = "";
+  const more = $("#candidate-more");
+  if (more) more.classList.add("hidden");
+  updateCandidateEmptyState();
+  clearCandidateSelection();
   updateSetPlanner();
+  renderOrganizeContext();
 }
 
-function completeCandidateWizard(batch) {
-  const selectedLabel = profileLabel(activeEnergyProfile);
-  const resolvedLabel = activeEnergyProfile === "random"
-    ? profileLabel(batch.energy_profile)
-    : "";
-  const profileSummary = resolvedLabel
-    ? `${selectedLabel} (${resolvedLabel})`
-    : selectedLabel;
-  $("#candidate-summary-text").textContent =
-    `${$("#set-duration").value} min · Tono ${$("#set-anchor").value} · Curva ${profileSummary}`;
-  $("#set-wizard").classList.add("hidden");
-  $("#candidate-summary").classList.remove("hidden");
-  const panel = $("#organize-panel");
-  if (panel) panel.classList.add("has-results");
+// Etapa 3: contexto del panel, etiquetas de tarjeta y selección de propuesta.
+const CAMELOT_NOTES = {
+  "1A": "A♭m", "2A": "E♭m", "3A": "B♭m", "4A": "Fm", "5A": "Cm", "6A": "Gm",
+  "7A": "Dm", "8A": "Am", "9A": "Em", "10A": "Bm", "11A": "F♯m", "12A": "D♭m",
+  "1B": "B", "2B": "F♯", "3B": "D♭", "4B": "A♭", "5B": "E♭", "6B": "B♭",
+  "7B": "F", "8B": "C", "9B": "G", "10B": "D", "11B": "A", "12B": "E",
+};
+
+// «8A, 8A, 8B, 9B» → «8A → 8B → 9B» (la ruta se lee por tono, no por pista).
+function dedupeCamelotKeys(keys) {
+  if (!Array.isArray(keys)) return [];
+  const route = [];
+  for (const key of keys) {
+    if (route[route.length - 1] !== key) route.push(key);
+  }
+  return route;
+}
+
+function directionChanges(values, threshold) {
+  const directions = [];
+  for (let index = 1; index < values.length; index += 1) {
+    const delta = values[index] - values[index - 1];
+    if (Math.abs(delta) < threshold) continue;
+    const direction = delta > 0 ? 1 : -1;
+    if (directions[directions.length - 1] !== direction) directions.push(direction);
+  }
+  return directions;
+}
+
+// Etiqueta de la curva real de la propuesta (nombres del mockup).
+function curveLabel(energies) {
+  if (!Array.isArray(energies) || energies.length < 2) return "Progresión libre";
+  const first = energies[0];
+  const last = energies[energies.length - 1];
+  const max = Math.max(...energies);
+  const min = Math.min(...energies);
+  const directions = directionChanges(energies, 0.05);
+  const peakAtEnd = energies.indexOf(max) === energies.length - 1;
+  if (directions[0] === 1 && directions[1] === -1 && directions[2] === 1) {
+    return "Doble Ola";
+  }
+  if (max - min < 0.08) return last >= 0.6 ? "Groove Sostenido" : "Energía constante";
+  if (!peakAtEnd && last < max - 0.08) return "Impacto Clímax";
+  if (last - first >= 0.05) return "Ascenso Progresivo";
+  if (first >= max - 0.08) return "Groove Sostenido";
+  return "Progresión libre";
+}
+
+// Confianza 0–100: media del score de energía medido; si no hay score,
+// se usa la energía media de la propuesta como respaldo.
+function candidateConfidence(candidate) {
+  const scores = (candidate.slots || [])
+    .map((slot) => (slot.energy_score ? slot.energy_score.energy_score : null))
+    .filter((value) => typeof value === "number" && Number.isFinite(value));
+  const source = scores.length
+    ? scores.reduce((sum, value) => sum + value, 0) / scores.length
+    : candidate.average_energy;
+  if (typeof source !== "number" || !Number.isFinite(source)) return null;
+  return Math.round(Math.max(0, Math.min(1, source)) * 100);
+}
+
+function updateCandidateEmptyState() {
+  const empty = $("#candidate-empty");
+  if (!empty) return;
+  const results = $("#candidate-results");
+  const count = results ? results.children.length : 0;
+  empty.classList.toggle("hidden", count > 0);
+  if (count > 0) return;
+  const title = $("#candidate-empty-title");
+  const text = $("#candidate-empty-text");
+  const slots = appState && Array.isArray(appState.slots) ? appState.slots : [];
+  const anchor = $("#set-anchor");
+  const hasAnchor = Boolean(anchor && anchor.value);
+  if (slots.length < 2) {
+    if (title) title.textContent = "Sin pistas";
+    if (text) text.textContent = "Importá al menos 2 pistas.";
+  } else if (!hasAnchor) {
+    if (title) title.textContent = "Elegí un tono inicial";
+    if (text) text.textContent = "Tocá un tono iluminado en la rueda.";
+  } else {
+    if (title) title.textContent = "Sin combinaciones";
+    if (text) text.textContent = "Probá otra duración o estrategia.";
+  }
+}
+
+function selectedCandidateCard() {
+  const results = $("#candidate-results");
+  if (!results) return null;
+  return $$(".candidate-card.is-selected", results)[0] || null;
+}
+
+function clearCandidateSelection() {
+  const results = $("#candidate-results");
+  if (results) {
+    for (const card of $$(".candidate-card", results)) {
+      card.classList.remove("is-selected");
+      card.setAttribute("aria-checked", "false");
+    }
+  }
+  updateCandidateApply();
+  renderSelectionSummary();
+}
+
+function selectCandidateCard(card) {
+  if (!card) return;
+  const results = $("#candidate-results");
+  if (!results) return;
+  for (const other of $$(".candidate-card", results)) {
+    const on = other === card;
+    other.classList.toggle("is-selected", on);
+    other.setAttribute("aria-checked", String(on));
+  }
+  updateCandidateApply();
+  renderSelectionSummary();
+}
+
+function updateCandidateApply() {
+  const apply = $("#candidate-apply");
+  if (apply) apply.disabled = !selectedCandidateCard();
+}
+
+function renderSelectionSummary() {
+  const summary = $("#selection-summary");
+  if (!summary) return;
+  const card = selectedCandidateCard();
+  const anchor = $("#set-anchor");
+  const key = anchor && anchor.value ? anchor.value : "";
+  const note = key ? CAMELOT_NOTES[key] || "" : "";
+  if (!card) {
+    summary.textContent = key
+      ? `${targetDurationMinutes} min · Inicio ${key}${note ? ` (${note})` : ""}`
+      : `${targetDurationMinutes} min · Sin tono`;
+    return;
+  }
+  const label = card.dataset.curveLabel || "";
+  const route = card.dataset.route || "";
+  summary.textContent =
+    `${targetDurationMinutes} min · Inicio ${key}${note ? ` (${note})` : ""} · ${label} (${route})`;
+}
+
+function renderOrganizeContext() {
+  const context = $("#organize-context");
+  if (!context) return;
+  const slots = appState && Array.isArray(appState.slots) ? appState.slots : [];
+  const name = (appState && appState.set_name) || DEFAULT_SET_NAME;
+  context.textContent = slots.length
+    ? `${name} · ${slots.length} pistas · ${targetDurationMinutes} min`
+    : `${name} · Sin pistas`;
+}
+
+async function applySelectedCandidate() {
+  const card = selectedCandidateCard();
+  if (!card) return;
+  const state = await invoke(
+    "select_set_candidate",
+    card.dataset.searchId,
+    card.dataset.candidateId,
+  );
+  if (!state) return;
+  renderCandidatePreview(null);
+  closeOrganizeDialog();
+  notify("Combinación seleccionada. Revisa y aprueba sus posiciones.");
 }
 
 function renderCandidateCard(candidate, searchId, rank) {
@@ -1075,25 +1352,60 @@ function renderCandidateCard(candidate, searchId, rank) {
   card.className = "candidate-card";
   card.dataset.searchId = searchId;
   card.dataset.candidateId = candidate.candidate_id;
+  card.setAttribute("role", "radio");
+  card.setAttribute("aria-checked", "false");
+  card.tabIndex = 0;
+
+  const energies = candidate.slots.map((slot) => slot.energy);
+  const label = curveLabel(energies);
+  const route = dedupeCamelotKeys(candidate.key_progression).join(" → ");
+  const confidence = candidateConfidence(candidate);
+  card.dataset.curveLabel = label;
+  card.dataset.route = route;
+  card.setAttribute(
+    "aria-label",
+    `Propuesta ${String(rank).padStart(2, "0")} · ${label} · ruta ${route || "sin ruta"}`,
+  );
+  card.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    selectCandidateCard(card);
+  });
 
   const heading = document.createElement("header");
-  heading.className = "candidate-card-heading";
-  const headingCopy = document.createElement("div");
-  headingCopy.className = "candidate-heading-copy";
+  heading.className = "candidate-head";
+  const headLeft = document.createElement("div");
+  headLeft.className = "candidate-head-left";
   const rankLabel = document.createElement("span");
-  rankLabel.className = "candidate-rank";
-  rankLabel.textContent = `PROPUESTA ${String(rank).padStart(2, "0")}`;
-  const title = document.createElement("strong");
-  title.textContent = `${candidate.slots.length} pistas para tu set`;
-  headingCopy.append(rankLabel, title);
+  rankLabel.className = "candidate-index-badge";
+  rankLabel.textContent = String(rank).padStart(2, "0");
+  const curveName = document.createElement("span");
+  curveName.className = "candidate-curve-label";
+  curveName.textContent = label;
+  headLeft.append(rankLabel, curveName);
+
+  const headRight = document.createElement("div");
+  headRight.className = "candidate-head-right";
+  const routeLabel = document.createElement("span");
+  routeLabel.className = "candidate-route";
+  routeLabel.textContent = route || "—";
+  const confidenceLabel = document.createElement("span");
+  confidenceLabel.className = "candidate-confidence";
+  if (confidence === null) {
+    confidenceLabel.textContent = "—";
+  } else {
+    if (confidence < 60) confidenceLabel.classList.add("is-low");
+    else if (confidence < 80) confidenceLabel.classList.add("is-mid");
+    confidenceLabel.textContent = `${confidence}%`;
+  }
+  headRight.append(routeLabel, confidenceLabel);
+  heading.append(headLeft, headRight);
 
   const duration = document.createElement("div");
   duration.className = "candidate-duration";
-  const durationLabel = document.createElement("span");
-  durationLabel.textContent = "DURACIÓN";
   const durationValue = document.createElement("strong");
   durationValue.textContent = formatTime(candidate.duration_seconds);
-  duration.append(durationLabel, durationValue);
+  duration.append(durationValue);
 
   const previewButton = document.createElement("button");
   previewButton.type = "button";
@@ -1101,26 +1413,17 @@ function renderCandidateCard(candidate, searchId, rank) {
   previewButton.dataset.action = "candidate-play";
   previewButton.dataset.searchId = searchId;
   previewButton.dataset.candidateId = candidate.candidate_id;
-  previewButton.setAttribute("aria-label", `Reproducir propuesta ${String(rank).padStart(2, "0")}`);
+  previewButton.setAttribute("aria-label", `Preescuchar propuesta ${String(rank).padStart(2, "0")}`);
   const previewIcon = document.createElement("span");
   previewIcon.className = "material-symbols-outlined";
   previewIcon.setAttribute("aria-hidden", "true");
   previewIcon.textContent = "play_arrow";
   const previewLabel = document.createElement("span");
-  previewLabel.textContent = "Escuchar";
+  previewLabel.textContent = "Preescuchar";
   previewButton.append(previewIcon, previewLabel);
   const headingActions = document.createElement("div");
   headingActions.className = "candidate-heading-actions";
   headingActions.append(duration, previewButton);
-  heading.append(headingCopy, headingActions);
-
-  const metrics = document.createElement("div");
-  metrics.className = "candidate-metrics";
-  const energyLabel = document.createElement("span");
-  energyLabel.textContent = "ENERGÍA MEDIA";
-  const energyValue = document.createElement("strong");
-  energyValue.textContent = candidate.average_energy.toFixed(2);
-  metrics.append(energyLabel, energyValue);
 
   const figure = document.createElement("figure");
   figure.className = "candidate-chart";
@@ -1159,21 +1462,16 @@ function renderCandidateCard(candidate, searchId, rank) {
     if (text) element.textContent = text;
     return element;
   };
-  for (const level of [0, 0.5, 1]) {
+  for (const level of [1, 0.5, 0]) {
     const y = plot.bottom - level * plotHeight;
     graph.append(
       createSvgElement("line", {
-        x1: plot.left,
+        x1: plot.left + 12,
         x2: plot.right,
         y1: y,
         y2: y,
         class: "candidate-grid-line",
       }),
-      createSvgElement(
-        "text",
-        { x: 1, y: y + 3, class: "candidate-axis-label" },
-        level.toFixed(1),
-      ),
     );
   }
   const curve = [
@@ -1232,19 +1530,14 @@ function renderCandidateCard(candidate, searchId, rank) {
   graph.dataset.action = "candidate-timeline";
   graph.dataset.searchId = searchId;
   graph.dataset.candidateId = candidate.candidate_id;
-  graph.append(
-    playhead,
-    playheadDot,
-    createSvgElement("text", { x: plot.left, y: 103, class: "candidate-time-label" }, "INICIO"),
-    createSvgElement("text", { x: plot.right, y: 103, class: "candidate-time-label candidate-time-end" }, "FINAL"),
-  );
+  graph.append(playhead, playheadDot);
   const previewControls = document.createElement("div");
   previewControls.className = "candidate-preview-controls";
   const previewStatus = document.createElement("div");
   previewStatus.className = "candidate-preview-status";
   const previewTrack = document.createElement("span");
   previewTrack.className = "candidate-preview-track";
-  previewTrack.textContent = "Preescucha secuencial · sin cruces";
+  previewTrack.textContent = "Preescucha";
   const previewTime = document.createElement("span");
   previewTime.className = "candidate-preview-time";
   previewTime.textContent = `00:00 / ${formatTime(totalDuration)}`;
@@ -1264,36 +1557,12 @@ function renderCandidateCard(candidate, searchId, rank) {
     `Navegar la preescucha secuencial de la propuesta ${String(rank).padStart(2, "0")}`,
   );
   previewControls.append(previewStatus, seek);
-  const caption = document.createElement("figcaption");
-  caption.textContent = "Progresión estimada · cada número corresponde al orden de la pista";
-  figure.append(graph, previewControls, caption);
-
-  const keySection = document.createElement("div");
-  keySection.className = "candidate-key-section";
-  const keyLabel = document.createElement("span");
-  keyLabel.className = "candidate-section-label";
-  keyLabel.textContent = "RUTA CAMELOT";
-  const keys = document.createElement("div");
-  keys.className = "candidate-key-progression";
-  candidate.key_progression.forEach((key, index) => {
-    if (index > 0) {
-      const arrow = document.createElement("span");
-      arrow.className = "candidate-key-arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      arrow.textContent = "›";
-      keys.append(arrow);
-    }
-    const step = document.createElement("span");
-    step.className = "candidate-key-step";
-    step.textContent = key;
-    keys.append(step);
-  });
-  keySection.append(keyLabel, keys);
+  figure.append(graph, previewControls);
 
   const trackDetails = document.createElement("details");
   trackDetails.className = "candidate-track-details";
   const trackSummary = document.createElement("summary");
-  trackSummary.textContent = `Ver orden sugerido (${candidate.slots.length} pistas)`;
+  trackSummary.textContent = `Pistas (${candidate.slots.length})`;
   const trackList = document.createElement("ol");
   let trackStart = 0;
   candidate.slots.forEach((slot, index) => {
@@ -1314,46 +1583,29 @@ function renderCandidateCard(candidate, searchId, rank) {
     trackStart += durations[index];
   });
   trackDetails.append(trackSummary, trackList);
-
-  const choose = document.createElement("button");
-  choose.type = "button";
-  choose.className = "candidate-select-button";
-  choose.setAttribute("aria-label", `Usar propuesta ${String(rank).padStart(2, "0")}`);
-  const chooseIcon = document.createElement("span");
-  chooseIcon.className = "material-symbols-outlined";
-  chooseIcon.setAttribute("aria-hidden", "true");
-  chooseIcon.textContent = "playlist_add_check";
-  const chooseText = document.createElement("span");
-  chooseText.textContent = "Usar esta propuesta";
-  choose.append(chooseIcon, chooseText);
-  choose.dataset.searchId = searchId;
-  choose.dataset.candidateId = candidate.candidate_id;
-  card.append(heading, metrics, figure, keySection, trackDetails, choose);
+  card.append(heading, headingActions, figure, trackDetails);
   return card;
 }
 
 function renderCandidateBatch(batch, append) {
   candidateSearchId = batch.search_id;
   const results = $("#candidate-results");
-  if (!append) results.replaceChildren();
+  if (!append) {
+    results.replaceChildren();
+    clearCandidateSelection();
+  }
   for (const candidate of batch.candidates) {
     results.append(
       renderCandidateCard(candidate, batch.search_id, results.children.length + 1),
     );
   }
+  updateCandidateEmptyState();
   const count = batch.candidates.length;
   const resultCount = results.children.length;
-  const resultLabel = resultCount === 1
-    ? "combinación exacta"
-    : "combinaciones exactas";
-  const status = batch.complete
-    ? (resultCount
-      ? `Búsqueda completa: ${resultCount} ${resultLabel}.`
-      : "No encontré combinaciones con esa duración exacta.")
-    : (count
-      ? `Mostrando ${resultCount} ${resultLabel}. Puedes pedir más.`
-      : "Sigo buscando coincidencias exactas; continúa la búsqueda para revisar otras combinaciones.");
-  $("#candidate-status").textContent = `${status} Revisadas: ${batch.scanned_count.toLocaleString("es-AR")}.`;
+  let status = "Buscando…";
+  if (resultCount > 0) status = `${resultCount} propuestas`;
+  else if (batch.complete) status = "Sin resultados";
+  $("#candidate-status").textContent = status;
   const more = $("#candidate-more");
   more.textContent = count < batch.requested_count && !batch.complete
     ? "Seguir buscando"
@@ -1383,17 +1635,19 @@ function updateCandidatePreviewCard(card, elapsedSeconds, trackIndex, playing, a
     item.classList.toggle("candidate-track-active", active && index === activeIndex);
   }
   card.querySelector(".candidate-preview-track").textContent = activeItem && active
-    ? `Pista ${String(activeIndex + 1).padStart(2, "0")} · ${activeItem.querySelector(".candidate-track-title").textContent}`
-    : "Preescucha secuencial · sin cruces";
+    ? `${String(activeIndex + 1).padStart(2, "0")} · ${activeItem.querySelector(".candidate-track-title").textContent}`
+    : "Preescucha";
 
   const button = card.querySelector(".candidate-play-button");
   button.querySelector(".material-symbols-outlined").textContent = playing
     ? "pause"
     : "play_arrow";
-  button.querySelector("span:last-child").textContent = playing ? "Pausar" : "Escuchar";
+  button.querySelector("span:last-child").textContent = playing ? "Pausar" : "Preescuchar";
+  const rankBadge = card.querySelector(".candidate-index-badge") || card.querySelector(".candidate-rank");
+  const rankText = rankBadge ? rankBadge.textContent : "propuesta";
   button.setAttribute(
     "aria-label",
-    `${playing ? "Pausar" : "Reproducir"} ${card.querySelector(".candidate-rank").textContent.toLowerCase()}`,
+    `${playing ? "Pausar" : "Preescuchar"} ${String(rankText).toLowerCase()}`,
   );
   button.setAttribute("aria-pressed", String(playing));
 
@@ -1454,21 +1708,29 @@ async function searchCandidates() {
     return;
   }
   const duration = Number($("#set-duration").value);
+  const anchorEl = $("#set-anchor");
+  const anchorKey = anchorEl ? anchorEl.value : "";
+  if (!anchorKey) return;
+  const seq = ++candidateSearchSeq;
   targetDurationMinutes = duration;
   resetCandidateDisplay();
-  $("#candidate-status").textContent = "Buscando combinaciones exactas...";
+  const statusEl = $("#candidate-status");
+  if (statusEl) {
+    statusEl.textContent = `Buscando ${anchorKey} · ${duration} min…`;
+  }
   candidateSearchRunning = true;
   updateSetPlanner();
   const batch = await invoke(
     "search_set_candidates",
     duration,
-    $("#set-anchor").value,
+    anchorKey,
     activeEnergyProfile,
   );
+  if (seq !== candidateSearchSeq) return;
   candidateSearchRunning = false;
   if (batch) {
     renderCandidateBatch(batch, false);
-    completeCandidateWizard(batch);
+    renderSelectionSummary();
   }
   updateSetPlanner();
   if (appState) renderPrepareSummary(appState);
@@ -2085,7 +2347,7 @@ async function ensureWaveform(channel, slot) {
 }
 
 function requestWaveformWindow(channel, slot, startBeat, endBeat, columns) {
-  if (!slot || typeof api !== "function") return;
+  if (!slot || !window.pywebview || !window.pywebview.api) return;
   const bridge = api();
   if (!bridge || typeof bridge.get_waveform_window !== "function") return;
   const view = playbackView[channel];
@@ -4001,7 +4263,7 @@ function syncPrepareView() {
   const prepareRequested = document.body.classList.contains("prep-mode");
   prepareView.classList.toggle(
     "hidden",
-    !(prepareRequested && inPrepareSection() && (!prepareStageOpen || organizeDialogOpen)),
+    !(prepareRequested && flowStep === 2 && !prepareStageOpen && !organizeDialogOpen),
   );
 }
 
@@ -4271,14 +4533,39 @@ function openOrganizeDialog() {
   const dialog = $("#organize-dialog");
   if (!dialog) return;
   dialog.classList.remove("hidden");
-  document.body.classList.add("modal-open");
+  document.body.classList.remove("modal-open");
   organizeDialogOpen = true;
+  if (durationAutoMode && appState && Array.isArray(appState.slots) && appState.slots.length > 0) {
+    const autoMinutes = computeAvailableSetMinutes(appState);
+    targetDurationMinutes = autoMinutes;
+    const durationInput = $("#set-duration");
+    if (durationInput) durationInput.value = String(autoMinutes);
+  }
   syncPrepareStage();
   syncPrepareView();
   updateFlowStep(3);
+  renderCamelotWheel(appState);
   updateSetPlanner();
+  renderOrganizeContext();
+  renderSelectionSummary();
   const panel = $("#organize-panel");
   if (panel) panel.focus({ preventScroll: true });
+  // Auto-generar las primeras 4 combinaciones y sus curvas de energía al entrar a Etapa 3.
+  const results = $("#candidate-results");
+  const anchor = $("#set-anchor");
+  const hasTracks = Boolean(appState && Array.isArray(appState.slots) && appState.slots.length >= 2);
+  if (
+    hasTracks
+    && anchor
+    && anchor.value
+    && results
+    && results.children.length === 0
+    && !candidateSearchRunning
+    && window.pywebview
+    && window.pywebview.api
+  ) {
+    searchCandidates();
+  }
 }
 
 function closeOrganizeDialog() {
@@ -4402,7 +4689,7 @@ function bindEvents() {
   });
 
   $$(".dur-btn").forEach((pill) => {
-    pill.addEventListener("click", () => applyDurationPreset(Number(pill.dataset.duration)));
+    pill.addEventListener("click", () => applyDurationPreset(pill.dataset.duration));
   });
   $$(".energy-mode-btn").forEach((button) => {
     button.addEventListener("click", () => {
@@ -4423,11 +4710,13 @@ function bindEvents() {
   bindEvent("#set-duration", "input", syncDurationFromInput);
   bindEvent("#set-anchor", "change", () => {
     renderCamelotWheel(appState);
-    updateSetPlanner();
+    resetCandidateDisplay();
+    renderSelectionSummary();
+    if (organizeDialogOpen) scheduleLiveCandidateSearch(0);
   });
-  bindEvent("#wizard-edit", "click", () => resetCandidateDisplay());
   bindEvent("#generate-candidates", "click", searchCandidates);
   bindEvent("#candidate-more", "click", searchMoreCandidates);
+  bindEvent("#candidate-apply", "click", applySelectedCandidate);
 
   const candidateResults = $("#candidate-results");
   if (candidateResults) {
@@ -4468,6 +4757,12 @@ function bindEvents() {
         );
         card.dataset.previewPending = "false";
         renderCandidatePreview(preview);
+        return;
+      }
+
+      const card = event.target.closest(".candidate-card");
+      if (card && !event.target.closest("button, input, details")) {
+        selectCandidateCard(card);
         return;
       }
 

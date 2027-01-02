@@ -38,9 +38,12 @@ from ...application.rename_set import DEFAULT_SET_NAME, RenameSet
 from ...application.reorder_plan import ReorderPlan
 from ...domain.models import (
     CONDITIONING_SCHEMA_VERSION,
+    MAX_BPM,
+    MIN_BPM,
     CamelotKey,
     DomainError,
     ExitWindowKind,
+    MetadataSource,
     MidiMapping,
     MidiMappingEntry,
     MidiMarker,
@@ -49,6 +52,8 @@ from ...domain.models import (
     MixerConfig,
     MixStopReason,
     PlanSlot,
+    Segment,
+    SegmentKind,
     SetPlan,
     TrackAnalysis,
 )
@@ -56,6 +61,7 @@ from ...domain.policies import (
     AUDIO_SAMPLE_RATE,
     anchor_sample_for_beat,
     build_sync_telemetry,
+    camelot_compatibility,
     compute_tempo_coupling,
     condition_set_plan,
     estimated_set_duration_seconds,
@@ -160,6 +166,14 @@ class SlotPayload(TypedDict):
     bpm_cached: float | None
     bpm_tag: float | None
     bpm_inter_kick: float | None
+    bpm_raw: float | None
+    key_raw: str | None
+    bpm_source: str
+    key_source: str
+    bpm_confidence: float | None
+    key_confidence: float | None
+    manual_override: bool
+    needs_review: bool
     camelot: str
     energy: float
     energy_score: EnergyScorePayload | None
@@ -362,7 +376,12 @@ class WebViewApi:
         self._renamer = RenameSet(self._meta)
         self._set_name: str = self._renamer.current()
         self._organizer = OrganizeTracks(
-            FfmpegAudioAnalyzer(),
+            FfmpegAudioAnalyzer(
+                target_min_bpm=cfg.target_min_bpm,
+                target_max_bpm=cfg.target_max_bpm,
+                review_min_bpm=cfg.review_min_bpm,
+                review_max_bpm=cfg.review_max_bpm,
+            ),
             self._tracks,
             self._plans,
             cfg,
@@ -988,6 +1007,65 @@ class WebViewApi:
             return self.get_state()
 
 
+    def update_track_metadata(
+        self, index: int, bpm: float | None = None, key: str | None = None
+    ) -> WebState:
+        """Guarda un override manual de BPM y/o tono para una pista del set."""
+        with self._lock:
+            plan = self._require_plan()
+            if not isinstance(index, int) or isinstance(index, bool):
+                raise DomainError("la posición seleccionada debe ser un entero")
+            if not 0 <= index < len(plan.slots):
+                raise DomainError(f"posición fuera del plan: {index + 1}")
+            if bpm is None and key is None:
+                raise DomainError("indicá un BPM o un tono para editar")
+            validated_bpm: float | None = None
+            if bpm is not None:
+                if (
+                    not isinstance(bpm, (int, float))
+                    or isinstance(bpm, bool)
+                    or not isfinite(float(bpm))
+                ):
+                    raise DomainError("el BPM debe ser un número válido")
+                validated_bpm = float(bpm)
+                if not MIN_BPM <= validated_bpm <= MAX_BPM:
+                    raise DomainError(
+                        f"el BPM debe estar entre {MIN_BPM:.0f} y {MAX_BPM:.0f}"
+                    )
+            validated_key: CamelotKey | None = None
+            if key is not None:
+                if not isinstance(key, str) or not key.strip():
+                    raise DomainError("el tono debe ser una clave Camelot (ej. 8A)")
+                try:
+                    validated_key = CamelotKey.parse(key.strip().upper())
+                except DomainError as exc:
+                    raise DomainError(
+                        f"tono Camelot inválido: {key}. Usá formato 8A o 8B"
+                    ) from exc
+            slot = plan.slots[index]
+            updated_track = _apply_manual_track_metadata(
+                slot.track,
+                bpm=validated_bpm,
+                key=validated_key,
+            )
+            self._stop_automix()
+            slots = tuple(
+                _rescale_slot_cues(item, updated_track)
+                if item.index == index
+                else item
+                for item in plan.slots
+            )
+            conditioned = condition_set_plan(SetPlan(slots), self._cfg)
+            self._tracks.save_many((updated_track,))
+            self._plans.save(conditioned)
+            self._plan = conditioned
+            self._reset_candidate_search()
+            self._messages.append(
+                f"Override manual guardado: {updated_track.path.name} · "
+                f"BPM {updated_track.bpm:.1f} · {updated_track.camelot}"
+            )
+            return self.get_state()
+
     def _get_mono_pcm(self, path: Path) -> tuple[npt.NDArray[np.float32], int]:
         key = str(path)
         with self._lock:
@@ -1476,6 +1554,12 @@ class WebViewApi:
                 return self.get_state()
             slot_a, slot_b = self._selected_pair_slots(self._plan)
             metadata: dict[str, object] = {}
+            metadata.update(
+                camelot_compatibility(
+                    slot_a.track.camelot if slot_a is not None else None,
+                    slot_b.track.camelot if slot_b is not None else None,
+                )
+            )
             if slot_a is not None:
                 metadata["deck_a"] = slot_a.track.path.name
             if slot_b is not None and slot_b.conditioning is not None:
@@ -1504,6 +1588,37 @@ class WebViewApi:
                 metadata["dsp_ratio_actual"] = ratio_fn("B")
             recordings_dir = paths.ensure_data_dir() / "recordings"
             recorder.start(recordings_dir, metadata=metadata)
+            return self.get_state()
+
+    def record_mix_marker(self, marker: str) -> WebState:
+        """Registra un marcador (MARK_IN/SWAP_LOW/MARK_OUT) en el sidecar JSONL activo."""
+        with self._lock:
+            recorder = getattr(self._player, "recorder", None)
+            if recorder is None or not recorder.is_recording:
+                return self.get_state()
+            slot_a, slot_b = self._selected_pair_slots(self._plan)
+            event: dict[str, object] = {
+                "event": "mix_marker",
+                "marker": str(marker).strip().upper(),
+                "source": "ui",
+            }
+            event.update(
+                camelot_compatibility(
+                    slot_a.track.camelot if slot_a is not None else None,
+                    slot_b.track.camelot if slot_b is not None else None,
+                )
+            )
+            if slot_a is not None:
+                event["deck_a"] = slot_a.track.path.name
+                event["bpm_raw_a"] = (
+                    slot_a.track.bpm_raw if slot_a.track.bpm_raw is not None else slot_a.track.bpm
+                )
+            if slot_b is not None:
+                event["deck_b"] = slot_b.track.path.name
+                event["bpm_raw_b"] = (
+                    slot_b.track.bpm_raw if slot_b.track.bpm_raw is not None else slot_b.track.bpm
+                )
+            recorder.record_event(event)
             return self.get_state()
 
     def save_recording_as(self) -> WebState:
@@ -2506,6 +2621,24 @@ class WebViewApi:
             "bpm_cached": getattr(track, "bpm_cached", None),
             "bpm_tag": getattr(track, "bpm_tag", None),
             "bpm_inter_kick": getattr(track, "bpm_inter_kick", None),
+            "bpm_raw": getattr(track, "bpm_raw", None)
+            if getattr(track, "bpm_raw", None) is not None
+            else float(getattr(track, "bpm", 0.0) or 0.0),
+            "key_raw": str(
+                getattr(track, "key_raw", None)
+                if getattr(track, "key_raw", None) is not None
+                else getattr(track, "camelot", "8A")
+            ),
+            "bpm_source": str(
+                getattr(getattr(track, "bpm_source", None), "value", "dsp")
+            ),
+            "key_source": str(
+                getattr(getattr(track, "key_source", None), "value", "dsp")
+            ),
+            "bpm_confidence": getattr(track, "bpm_confidence", None),
+            "key_confidence": getattr(track, "key_confidence", None),
+            "manual_override": bool(getattr(track, "manual_override", False)),
+            "needs_review": bool(getattr(track, "needs_review", False)),
             "camelot": str(getattr(track, "camelot", "8A")),
             "energy": float(getattr(track, "energy", 0.0) or 0.0),
             "energy_score": None,
@@ -2581,6 +2714,14 @@ class WebViewApi:
             "bpm_cached": track.bpm_cached,
             "bpm_tag": track.bpm_tag,
             "bpm_inter_kick": track.bpm_inter_kick,
+            "bpm_raw": track.bpm_raw if track.bpm_raw is not None else track.bpm,
+            "key_raw": str(track.key_raw if track.key_raw is not None else track.camelot),
+            "bpm_source": track.bpm_source.value,
+            "key_source": track.key_source.value,
+            "bpm_confidence": track.bpm_confidence,
+            "key_confidence": track.key_confidence,
+            "manual_override": track.manual_override,
+            "needs_review": track.needs_review,
             "camelot": str(track.camelot),
             "energy": track.energy,
             "energy_score": (
@@ -2770,6 +2911,102 @@ def _energy_profile(value: str) -> EnergyProfile:
     if value == "random":
         return "random"
     raise DomainError(f"perfil de energía inválido: {value}")
+
+
+def _apply_manual_track_metadata(
+    track: TrackAnalysis,
+    *,
+    bpm: float | None,
+    key: CamelotKey | None,
+) -> TrackAnalysis:
+    """Aplica un override manual de BPM/tono preservando la duración física del audio."""
+    bpm_value = track.bpm
+    bpm_raw = track.bpm_raw if track.bpm_raw is not None else track.bpm
+    bpm_source = track.bpm_source
+    bpm_confidence = track.bpm_confidence
+    duration_beats = track.duration_beats
+    segments = track.segments
+    breaks = track.break_anchors_beats
+    if bpm is not None:
+        bpm_value = round(bpm, 2)
+        bpm_raw = bpm_value
+        bpm_source = MetadataSource.MANUAL
+        bpm_confidence = 1.0
+        factor = bpm_value / track.bpm if track.bpm > 0 else 1.0
+        new_duration = max(1, round(track.duration_beats * factor))
+        if new_duration != track.duration_beats:
+            duration_beats = new_duration
+            segments = _rescale_segments(
+                track.segments, track.duration_beats, new_duration
+            )
+            if breaks is not None:
+                scale = new_duration / track.duration_beats
+                breaks = tuple(
+                    sorted(
+                        {
+                            min(new_duration - 1, max(0, round(value * scale)))
+                            for value in breaks
+                        }
+                    )
+                )
+    camelot = track.camelot
+    key_raw = track.key_raw if track.key_raw is not None else track.camelot
+    key_source = track.key_source
+    key_confidence = track.key_confidence
+    if key is not None:
+        camelot = key
+        key_raw = key
+        key_source = MetadataSource.MANUAL
+        key_confidence = 1.0
+    return replace(
+        track,
+        bpm=bpm_value,
+        bpm_raw=bpm_raw,
+        camelot=camelot,
+        key_raw=key_raw,
+        bpm_source=bpm_source,
+        key_source=key_source,
+        bpm_confidence=bpm_confidence,
+        key_confidence=key_confidence,
+        manual_override=True,
+        needs_review=False,
+        duration_beats=duration_beats,
+        segments=segments,
+        break_anchors_beats=breaks,
+    )
+
+
+def _rescale_segments(
+    segments: tuple[Segment, ...], old_duration: int, new_duration: int
+) -> tuple[Segment, ...]:
+    count = len(segments)
+    if count == 0 or new_duration < count or old_duration <= 0:
+        return (Segment(SegmentKind.BODY, 0, max(1, new_duration)),)
+    scale = new_duration / old_duration
+    scaled: list[Segment] = []
+    cursor = 0
+    for position, segment in enumerate(segments):
+        start = cursor
+        if position == count - 1:
+            end = new_duration
+        else:
+            remaining = count - position - 1
+            raw_end = round(segment.end_beat * scale)
+            end = max(start + 1, min(new_duration - remaining, raw_end))
+        scaled.append(replace(segment, start_beat=start, end_beat=end))
+        cursor = end
+    return tuple(scaled)
+
+
+def _rescale_slot_cues(slot: PlanSlot, updated: TrackAnalysis) -> PlanSlot:
+    if updated.duration_beats == slot.track.duration_beats:
+        return replace(slot, track=updated)
+    scale = updated.duration_beats / max(1, slot.track.duration_beats)
+    entry = min(updated.duration_beats - 1, max(0, round(slot.entry_beat * scale)))
+    exit_beat = min(
+        updated.duration_beats, max(entry + 1, round(slot.exit_beat * scale))
+    )
+    return replace(slot, track=updated, entry_beat=entry, exit_beat=exit_beat)
 
 
 _PYTEST_LOG_NAME: Final = f"dj_automix_pytest_{os.getpid()}_{uuid4().hex[:8]}.log"

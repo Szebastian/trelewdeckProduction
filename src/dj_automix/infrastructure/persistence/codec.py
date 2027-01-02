@@ -17,6 +17,7 @@ from ...domain.models import (
     EnergyScore,
     ExitWindowKind,
     InvalidPlanError,
+    MetadataSource,
     MixConditioning,
     MixStopReason,
     PhaseTiming,
@@ -109,6 +110,14 @@ def track_to_dict(track: TrackAnalysis) -> dict[str, object]:
         "bpm_cached": track.bpm_cached,
         "bpm_tag": track.bpm_tag,
         "bpm_inter_kick": track.bpm_inter_kick,
+        "bpm_raw": track.bpm_raw if track.bpm_raw is not None else track.bpm,
+        "key_raw": str(track.key_raw if track.key_raw is not None else track.camelot),
+        "bpm_source": track.bpm_source.value,
+        "key_source": track.key_source.value,
+        "bpm_confidence": track.bpm_confidence,
+        "key_confidence": track.key_confidence,
+        "manual_override": track.manual_override,
+        "needs_review": track.needs_review,
         "duration_beats": track.duration_beats,
         "segments": [
             {
@@ -134,10 +143,16 @@ def track_to_dict(track: TrackAnalysis) -> dict[str, object]:
 def track_from_dict(raw: object) -> TrackAnalysis:
     data = _mapping(raw, "pista")
     bpm = _number(data.get("bpm"), "bpm")
+    camelot = CamelotKey.parse(_text(data.get("camelot"), "camelot"))
+    raw_key = data.get("key_raw")
+    raw_bpm_source = data.get("bpm_source")
+    raw_key_source = data.get("key_source")
+    raw_override = data.get("manual_override")
+    raw_needs_review = data.get("needs_review")
     return TrackAnalysis(
         path=Path(_text(data.get("path"), "path")),
         bpm=bpm,
-        camelot=CamelotKey.parse(_text(data.get("camelot"), "camelot")),
+        camelot=camelot,
         energy=_number(data.get("energy"), "energy"),
         energy_features=_energy_features_from(data.get("energy_features")),
         energy_score=_energy_score_from(data.get("energy_score")),
@@ -149,6 +164,36 @@ def track_from_dict(raw: object) -> TrackAnalysis:
         bpm_tag=_optional_number(data.get("bpm_tag"), "bpm_tag"),
         bpm_inter_kick=_optional_number(
             data.get("bpm_inter_kick"), "bpm_inter_kick"
+        ),
+        bpm_raw=(
+            bpm
+            if "bpm_raw" not in data or data.get("bpm_raw") is None
+            else _optional_number(data.get("bpm_raw"), "bpm_raw")
+        ),
+        key_raw=(
+            camelot
+            if raw_key is None
+            else CamelotKey.parse(_text(raw_key, "key_raw"))
+        ),
+        bpm_source=(
+            MetadataSource.DSP
+            if raw_bpm_source is None
+            else MetadataSource(_text(raw_bpm_source, "bpm_source"))
+        ),
+        key_source=(
+            MetadataSource.DSP
+            if raw_key_source is None
+            else MetadataSource(_text(raw_key_source, "key_source"))
+        ),
+        bpm_confidence=_optional_number(data.get("bpm_confidence"), "bpm_confidence"),
+        key_confidence=_optional_number(data.get("key_confidence"), "key_confidence"),
+        manual_override=(
+            False if raw_override is None else _flag(raw_override, "manual_override")
+        ),
+        needs_review=(
+            False
+            if raw_needs_review is None
+            else _flag(raw_needs_review, "needs_review")
         ),
         duration_beats=_integer(data.get("duration_beats"), "duration_beats"),
         segments=tuple(_segment_from(item) for item in _sequence(data.get("segments"), "segments")),

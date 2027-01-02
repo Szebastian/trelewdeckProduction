@@ -171,6 +171,14 @@ class EnergyScore:
             raise InvalidAnalysisError("los componentes de EnergyScore deben estar en [0, 1]")
 
 
+class MetadataSource(StrEnum):
+    """Origen de los metadatos de BPM o tonalidad."""
+
+    TAG = "tag"
+    DSP = "dsp"
+    MANUAL = "manual"
+
+
 @dataclass(frozen=True, slots=True)
 class TrackAnalysis:
     """Resultado inmutable de analisis de una pista."""
@@ -187,6 +195,14 @@ class TrackAnalysis:
     bpm_cached: float | None = None
     bpm_tag: float | None = None
     bpm_inter_kick: float | None = None
+    bpm_raw: float | None = None
+    key_raw: CamelotKey | None = None
+    bpm_source: MetadataSource = MetadataSource.DSP
+    key_source: MetadataSource = MetadataSource.DSP
+    bpm_confidence: float | None = None
+    key_confidence: float | None = None
+    manual_override: bool = False
+    needs_review: bool = False
     kick_times_seconds: tuple[float, ...] | None = None
     break_anchors_beats: tuple[int, ...] | None = None
     kick_energy_by_bar: tuple[float, ...] | None = None
@@ -231,11 +247,18 @@ class TrackAnalysis:
             ("bpm_cached", self.bpm_cached),
             ("bpm_tag", self.bpm_tag),
             ("bpm_inter_kick", self.bpm_inter_kick),
+            ("bpm_raw", self.bpm_raw),
         ):
             if value is not None and not MIN_BPM <= value <= MAX_BPM:
                 raise InvalidAnalysisError(
                     f"{label} fuera de rango [{MIN_BPM}, {MAX_BPM}]: {value}"
                 )
+        for label, conf in (
+            ("bpm_confidence", self.bpm_confidence),
+            ("key_confidence", self.key_confidence),
+        ):
+            if conf is not None and (not isfinite(conf) or not 0.0 <= conf <= 1.0):
+                raise InvalidAnalysisError(f"{label} debe estar en [0, 1]: {conf}")
 
     def segment(self, kind: SegmentKind) -> Segment | None:
         """Devuelve el primer segmento del tipo pedido, si existe."""
@@ -1064,6 +1087,12 @@ class MixerConfig:
     key_weight: float = 0.1
     bpm_weight: float = 0.3
     energy_weight: float = 0.35
+    # Rango BPM objetivo del analisis (techno) y correccion de octava
+    target_min_bpm: float = 118.0
+    target_max_bpm: float = 165.0
+    # Rango fuera del cual una pista techno se marca needs_review
+    review_min_bpm: float = 115.0
+    review_max_bpm: float = 170.0
     # Aprendizaje incremental
     min_feedback_samples: int = 8
     max_feedback_samples: int = 100
@@ -1087,6 +1116,10 @@ class MixerConfig:
         _check_range(self.bass_clash_f_threshold, 0.05, 1.0, "bass_clash_f_threshold")
         _check_range(self.bass_clash_low_sum, 0.1, 2.0, "bass_clash_low_sum")
         _check_range(self.max_bpm_gap, 1.0, 60.0, "max_bpm_gap")
+        _check_range(self.target_min_bpm, 40.0, 200.0, "target_min_bpm")
+        _check_range(self.target_max_bpm, self.target_min_bpm + 1.0, 220.0, "target_max_bpm")
+        _check_range(self.review_min_bpm, 40.0, 200.0, "review_min_bpm")
+        _check_range(self.review_max_bpm, self.review_min_bpm + 1.0, 220.0, "review_max_bpm")
         self._check_weights()
         if self.min_feedback_samples < 1:
             raise InvalidConfigError(f"min_feedback_samples invalido: {self.min_feedback_samples}")

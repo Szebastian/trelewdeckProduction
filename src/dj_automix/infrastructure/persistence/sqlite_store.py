@@ -39,9 +39,25 @@ class SqliteTrackRepository:
     def save_many(self, tracks: Sequence[TrackAnalysis]) -> None:
         if not tracks:
             return
-        rows = [(str(t.path), codec.track_to_json(t), _now_iso()) for t in tracks]
         with closing(sqlite3.connect(str(self._db_path))) as connection:
             connection.executescript(_SCHEMA)
+            existing_rows = connection.execute(
+                "SELECT path, payload FROM tracks"
+            ).fetchall()
+            protected: dict[str, TrackAnalysis] = {}
+            for raw_path, raw_payload in existing_rows:
+                track = codec.track_from_json(str(raw_payload))
+                if track.manual_override:
+                    protected[str(raw_path)] = track
+            rows = []
+            for track in tracks:
+                path_key = str(track.path)
+                effective = (
+                    protected[path_key]
+                    if path_key in protected and not track.manual_override
+                    else track
+                )
+                rows.append((path_key, codec.track_to_json(effective), _now_iso()))
             connection.executemany(_INSERT, rows)
             connection.commit()
 

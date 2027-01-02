@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,12 +16,22 @@ from typing import Final, cast
 import numpy as np
 import numpy.typing as npt
 
+from ...domain.models import MAX_BPM as DOMAIN_MAX_BPM
+from ...domain.models import MIN_BPM as DOMAIN_MIN_BPM
 from ...domain.models import (
     CamelotKey,
     EnergyFeatures,
+    InvalidAnalysisError,
+    MetadataSource,
     Segment,
     SegmentKind,
     TrackAnalysis,
+)
+from ...domain.policies import (
+    REVIEW_MAX_BPM,
+    REVIEW_MIN_BPM,
+    evaluate_needs_review,
+    resolve_pool_bpm_octaves,
 )
 from .decoder import PcmDecoder
 from .ffmpeg import FFmpegDecoder
@@ -30,6 +41,8 @@ _HOP: Final = 512
 _FRAME: Final = 1024
 _MIN_BPM: Final = 70.0
 _MAX_BPM: Final = 180.0
+DEFAULT_TARGET_MIN_BPM: Final = 118.0
+DEFAULT_TARGET_MAX_BPM: Final = 165.0
 _FALLBACK_BPM: Final = 120.0
 _FALLBACK_KEY: Final = CamelotKey(8, "A")
 _QUIET_LEVEL: Final = 0.35
@@ -39,8 +52,11 @@ _MIN_BREAKDOWN_BARS: Final = 16
 _SMOOTH_SEC: Final = 0.5
 _ENVELOPE_POINTS: Final = 1024
 _SILENCE_EPS: Final = 1e-9
-_CHROMA_LO_HZ: Final = 55.0
-_CHROMA_HI_HZ: Final = 5000.0
+_CHROMA_LO_HZ: Final = 130.0
+_CHROMA_HI_HZ: Final = 2800.0
+_CHROMA_FFT_SIZE: Final = 4096
+_AUTO_FOLD_LOW_BPM: Final = 100.0
+_AUTO_FOLD_HIGH_BPM: Final = 175.0
 _ENERGY_LOW_HZ: Final = 20.0
 _ENERGY_LOW_MAX_HZ: Final = 150.0
 _ENERGY_HIGH_HZ: Final = 4000.0
@@ -55,15 +71,48 @@ _BAR_BEATS: Final = 4
 _BODY_FALLBACK_TRIM: Final = 0.15
 _SEMITONES: Final = 12
 _A4_HZ: Final = 440.0
+_HPSS_KERNEL_TIME: Final = 9
+_HPSS_KERNEL_FREQ: Final = 9
+_HPSS_POWER: Final = 2.0
 _FFPROBE_BINARY: Final = "ffprobe"
 _FFPROBE_TIMEOUT_SEC: Final = 15
 _BPM_TAG_KEYS: Final = ("bpm", "tbpm")
+_KEY_TAG_KEYS: Final = ("tkey", "initialkey", "initial_key", "key")
 _CREATE_NO_WINDOW: Final = 0x08000000  # CREATE_NO_WINDOW flag para Windows
 
 _LOGGER = logging.getLogger(__name__)
 
+__all__ = ["FfmpegAudioAnalyzer", "parse_camelot_tag", "resolve_pool_bpm_octaves"]
+
+# Tabla unica canonica pitch class (C=0..B=11) -> numero Camelot
 _MINOR_CAMELOT: Final = (5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10)
 _MAJOR_CAMELOT: Final = (8, 3, 10, 5, 12, 7, 2, 9, 4, 1, 6, 11)
+_NOTE_TO_PC: Final[dict[str, int]] = {
+    "C": 0,
+    "B#": 0,
+    "C#": 1,
+    "DB": 1,
+    "D": 2,
+    "D#": 3,
+    "EB": 3,
+    "E": 4,
+    "FB": 4,
+    "F": 5,
+    "E#": 5,
+    "F#": 6,
+    "GB": 6,
+    "G": 7,
+    "G#": 8,
+    "AB": 8,
+    "A": 9,
+    "A#": 10,
+    "BB": 10,
+    "B": 11,
+    "CB": 11,
+}
+_KEY_TAG_RE: Final = re.compile(
+    r"^\s*(?P<note>[A-Ga-g][#b♭♯]?)\s*(?P<mode>maj|major|min|minor|m|M)?\s*$"
+)
 _MAJOR_PROFILE: Final = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
 _MINOR_PROFILE: Final = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
 
@@ -71,9 +120,22 @@ _MINOR_PROFILE: Final = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2
 class FfmpegAudioAnalyzer:
     """AudioAnalyzer que extrae toda la metadata de cabina de un archivo."""
 
-    def __init__(self, decoder: PcmDecoder | None = None, sample_rate: int = _ANALYSIS_SR) -> None:
+    def __init__(
+        self,
+        decoder: PcmDecoder | None = None,
+        sample_rate: int = _ANALYSIS_SR,
+        *,
+        target_min_bpm: float = DEFAULT_TARGET_MIN_BPM,
+        target_max_bpm: float = DEFAULT_TARGET_MAX_BPM,
+        review_min_bpm: float = REVIEW_MIN_BPM,
+        review_max_bpm: float = REVIEW_MAX_BPM,
+    ) -> None:
         self._decoder = decoder if decoder is not None else FFmpegDecoder()
         self._sr = sample_rate
+        self._target_min_bpm = target_min_bpm
+        self._target_max_bpm = target_max_bpm
+        self._review_min_bpm = review_min_bpm
+        self._review_max_bpm = review_max_bpm
 
     def analyze(self, path: Path) -> TrackAnalysis:
         mono = self._decode_mono(path)
@@ -81,34 +143,88 @@ class FfmpegAudioAnalyzer:
         rms = _frame_rms(frames)
         smooth = _smooth(rms)
         normalized = _normalize(smooth)
+        core_frames = _select_core_frames(frames, rms)
         kick_times = _detect_kick_times(frames, self._sr, _HOP)
-        kick_bpm = _bpm_from_kick_times(kick_times)
+        core_kick_times = _detect_kick_times(core_frames, self._sr, _HOP)
+        kick_bpm = _bpm_from_kick_times(
+            core_kick_times if len(core_kick_times) >= 4 else kick_times
+        )
         onset_bpm, onset_confidence = _estimate_bpm_from_onsets(
-            frames, self._sr, _HOP
+            core_frames, self._sr, _HOP
         )
         bpm_inter_kick = _select_bpm(kick_bpm, onset_bpm, onset_confidence)
-        bpm = (
-            bpm_inter_kick
-            if bpm_inter_kick is not None
-            else _estimate_bpm(normalized, self._sr, _HOP)
+        if bpm_inter_kick is not None:
+            bpm_inter_kick = _fold_bpm_to_target(
+                bpm_inter_kick, self._target_min_bpm, self._target_max_bpm
+            )
+            dsp_bpm = bpm_inter_kick
+            dsp_bpm_conf = _compute_bpm_confidence(
+                kick_bpm, onset_bpm, onset_confidence
+            )
+        else:
+            est_bpm, est_conf = _estimate_bpm_with_confidence(
+                normalized, self._sr, _HOP
+            )
+            dsp_bpm = _fold_bpm_to_target(
+                est_bpm if est_bpm is not None else _FALLBACK_BPM,
+                self._target_min_bpm,
+                self._target_max_bpm,
+            )
+            dsp_bpm_conf = round(max(0.0, min(1.0, est_conf)), 4)
+
+        dsp_key, dsp_key_conf = _estimate_camelot_with_confidence(
+            core_frames, self._sr
         )
+        tag_bpm, tag_key = _read_audio_tags(path)
+        if tag_bpm is not None:
+            bpm = tag_bpm
+            bpm_source = MetadataSource.TAG
+            bpm_confidence = 1.0
+        else:
+            bpm = dsp_bpm
+            bpm_source = MetadataSource.DSP
+            bpm_confidence = dsp_bpm_conf
+        if tag_key is not None:
+            camelot = tag_key
+            key_source = MetadataSource.TAG
+            key_confidence = 1.0
+        else:
+            camelot = dsp_key
+            key_source = MetadataSource.DSP
+            key_confidence = dsp_key_conf
+
         duration_beats = _duration_beats(mono.size, bpm, self._sr)
         segments = _split_segments(normalized, self._sr, _HOP, bpm, duration_beats)
         break_anchors = _detect_breaks(kick_times, bpm, duration_beats)
         kick_energy_by_bar = _kick_energy_by_bar(
             frames, self._sr, _HOP, bpm, duration_beats, _BAR_BEATS
         )
+        needs_review = evaluate_needs_review(
+            bpm,
+            bpm_confidence,
+            key_confidence,
+            review_min_bpm=self._review_min_bpm,
+            review_max_bpm=self._review_max_bpm,
+        )
         return TrackAnalysis(
             path=path,
             bpm=bpm,
-            camelot=_estimate_camelot(frames, self._sr),
+            camelot=camelot,
             energy=_energy(normalized),
             duration_beats=duration_beats,
             segments=segments,
             envelope=_downsample(normalized, _ENVELOPE_POINTS),
             energy_features=_energy_features(frames, rms, segments, bpm, self._sr, _HOP),
-            bpm_tag=_read_bpm_tag(path),
+            bpm_tag=tag_bpm,
             bpm_inter_kick=bpm_inter_kick,
+            bpm_raw=bpm,
+            key_raw=camelot,
+            bpm_source=bpm_source,
+            key_source=key_source,
+            bpm_confidence=bpm_confidence,
+            key_confidence=key_confidence,
+            manual_override=False,
+            needs_review=needs_review,
             kick_times_seconds=kick_times,
             break_anchors_beats=break_anchors,
             kick_energy_by_bar=kick_energy_by_bar,
@@ -117,6 +233,62 @@ class FfmpegAudioAnalyzer:
     def _decode_mono(self, path: Path) -> npt.NDArray[np.float64]:
         pcm = self._decoder.decode(path, self._sr)
         return pcm.mean(axis=1).astype(np.float64)
+
+
+def _fold_bpm_to_target(bpm: float, target_min: float, target_max: float) -> float:
+    """Elige la octava (x0.5, x1, x2) mas cercana al rango BPM objetivo."""
+    if bpm <= 0.0 or target_min <= 0.0 or target_max < target_min:
+        return bpm
+    raw_candidates = (bpm * 0.5, bpm, bpm * 2.0)
+    candidates = tuple(
+        candidate
+        for candidate in raw_candidates
+        if DOMAIN_MIN_BPM <= candidate <= DOMAIN_MAX_BPM
+    ) or raw_candidates
+
+    def distance(candidate: float) -> tuple[float, float]:
+        if target_min <= candidate <= target_max:
+            inside = 0.0
+        else:
+            inside = min(
+                abs(candidate - target_min), abs(candidate - target_max)
+            )
+        return (inside, abs(candidate - (target_min + target_max) / 2.0))
+
+    best = min(candidates, key=distance)
+    return round(best, 2)
+
+
+def _select_core_frames(
+    frames: npt.NDArray[np.float64], rms: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """Selecciona el tercio central ponderado por energia RMS evitando intros/colas."""
+    count = len(frames)
+    if count < 9:
+        return frames
+    third = max(1, count // 3)
+    center = frames[third : count - third]
+    center_rms = rms[third : count - third]
+    if len(center) < 3:
+        return center
+    threshold = float(np.percentile(center_rms, 30.0))
+    active = center[center_rms >= threshold]
+    return active if len(active) >= 4 else center
+
+
+def _compute_bpm_confidence(
+    kick_bpm: float | None,
+    onset_bpm: float | None,
+    onset_confidence: float,
+) -> float:
+    clamped_onset = max(0.0, min(1.0, onset_confidence))
+    if kick_bpm is not None and onset_bpm is not None:
+        if abs(kick_bpm - onset_bpm) <= _TEMPO_DISAGREE_BPM:
+            return round(min(1.0, 0.7 + 0.3 * clamped_onset), 4)
+        return round(min(1.0, 0.4 + 0.4 * clamped_onset), 4)
+    if kick_bpm is not None:
+        return 0.65
+    return round(clamped_onset, 4)
 
 
 # --------------------------------------------------------------------------
@@ -237,7 +409,7 @@ def _transient_density(
 
 def _duration_beats(sample_count: int, bpm: float, sample_rate: int) -> int:
     seconds = sample_count / sample_rate
-    return max(1, int(round(seconds * bpm / 60.0)))
+    return max(1, round(seconds * bpm / 60.0))
 
 
 # --------------------------------------------------------------------------
@@ -263,30 +435,96 @@ def _estimate_bpm_with_confidence(
     best_lag = min_lag + int(np.argmax(correlation[min_lag : max_lag + 1]))
     if correlation[best_lag] <= _SILENCE_EPS:
         return None, 0.0
-    bpm = 60.0 * frames_per_sec / best_lag
+    # Interpolacion parabolica sub-hop para evitar saltos de ~7 BPM entre lags enteros
+    refined_lag = float(best_lag)
+    if 0 < best_lag < correlation.size - 1:
+        y0 = float(correlation[best_lag - 1])
+        y1 = float(correlation[best_lag])
+        y2 = float(correlation[best_lag + 1])
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > _SILENCE_EPS:
+            delta = 0.5 * (y0 - y2) / denom
+            refined_lag = float(best_lag) + max(-0.5, min(0.5, delta))
+    bpm = 60.0 * frames_per_sec / max(refined_lag, _SILENCE_EPS)
+    while bpm < _AUTO_FOLD_LOW_BPM and bpm * 2.0 <= _MAX_BPM:
+        bpm *= 2.0
+    while bpm > _AUTO_FOLD_HIGH_BPM and bpm * 0.5 >= _MIN_BPM:
+        bpm /= 2.0
     confidence = float(correlation[best_lag] / correlation[0])
     return float(round(min(max(bpm, _MIN_BPM), _MAX_BPM), 2)), confidence
 
 
 # --------------------------------------------------------------------------
-# Tonalidad Camelot por perfiles de Krumhansl
+# Tonalidad Camelot con HPSS + perfiles de Krumhansl
 # --------------------------------------------------------------------------
 def _estimate_camelot(frames: npt.NDArray[np.float64], sample_rate: int) -> CamelotKey:
-    chroma = _chroma(frames, sample_rate)
+    key, _confidence = _estimate_camelot_with_confidence(frames, sample_rate)
+    return key
+
+
+def _estimate_camelot_with_confidence(
+    frames: npt.NDArray[np.float64], sample_rate: int
+) -> tuple[CamelotKey, float]:
+    chroma = _chroma_hpss(frames, sample_rate)
     if float(chroma.sum()) <= _SILENCE_EPS:
-        return _FALLBACK_KEY
+        return _FALLBACK_KEY, 0.0
     major_scores = _profile_scores(chroma, _MAJOR_PROFILE)
     minor_scores = _profile_scores(chroma, _MINOR_PROFILE)
     best_major = int(np.argmax(major_scores))
     best_minor = int(np.argmax(minor_scores))
-    if float(major_scores[best_major]) >= float(minor_scores[best_minor]):
-        return CamelotKey(_MAJOR_CAMELOT[best_major], "B")
-    return CamelotKey(_MINOR_CAMELOT[best_minor], "A")
+    major_val = float(major_scores[best_major])
+    minor_val = float(minor_scores[best_minor])
+    if major_val >= minor_val:
+        key = CamelotKey(_MAJOR_CAMELOT[best_major], "B")
+        best_score = major_val
+        runner_up = max(minor_val, float(np.partition(major_scores, -2)[-2]))
+    else:
+        key = CamelotKey(_MINOR_CAMELOT[best_minor], "A")
+        best_score = minor_val
+        runner_up = max(major_val, float(np.partition(minor_scores, -2)[-2]))
+    margin = max(0.0, best_score - runner_up)
+    confidence = max(0.0, min(1.0, 0.5 * max(0.0, best_score) + 0.5 * min(1.0, margin * 3.0)))
+    return key, round(confidence, 4)
 
 
-def _chroma(frames: npt.NDArray[np.float64], sample_rate: int) -> npt.NDArray[np.float64]:
-    spectrum = np.abs(np.fft.rfft(frames, axis=1))
-    frequencies = np.fft.rfftfreq(frames.shape[1], d=1.0 / sample_rate)
+def _median_filter_axis(
+    matrix: npt.NDArray[np.float64], size: int, axis: int
+) -> npt.NDArray[np.float64]:
+    """Filtro mediana 1D vectorizado sobre un eje sin dependencias externas."""
+    radius = size // 2
+    if radius <= 0 or matrix.shape[axis] < 3:
+        return matrix
+    pad_width = [(0, 0), (0, 0)]
+    pad_width[axis] = (radius, radius)
+    padded = np.pad(matrix, pad_width, mode="edge")
+    length = matrix.shape[axis]
+    if axis == 0:
+        windows = np.stack([padded[i : i + length, :] for i in range(size)], axis=0)
+    else:
+        windows = np.stack([padded[:, i : i + length] for i in range(size)], axis=0)
+    return np.median(windows, axis=0)
+
+
+def _hpss_harmonic(magnitude: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Separacion armonico-percusiva (HPSS) devolviendo solo la componente armonica."""
+    if magnitude.shape[0] < 3 or magnitude.shape[1] < 3:
+        return magnitude
+    harmonic = _median_filter_axis(magnitude, _HPSS_KERNEL_TIME, axis=0)
+    percussive = _median_filter_axis(magnitude, _HPSS_KERNEL_FREQ, axis=1)
+    h_pow = np.power(np.maximum(harmonic, 0.0), _HPSS_POWER)
+    p_pow = np.power(np.maximum(percussive, 0.0), _HPSS_POWER)
+    mask = h_pow / np.maximum(h_pow + p_pow, _SILENCE_EPS)
+    result: npt.NDArray[np.float64] = np.multiply(magnitude, mask, dtype=np.float64)
+    return result
+
+
+def _chroma_hpss(frames: npt.NDArray[np.float64], sample_rate: int) -> npt.NDArray[np.float64]:
+    # FFT con zero-padding a 4096 (~5.4 Hz/bin) y banda armonica sobre el sub-kick (130-2800 Hz)
+    # para evitar que las fundamentales del bombo colapsen todos los tracks en F (7B) / C (8B).
+    n_fft = max(_CHROMA_FFT_SIZE, int(frames.shape[1]))
+    spectrum = np.abs(np.fft.rfft(frames, n=n_fft, axis=1))
+    harmonic = _hpss_harmonic(spectrum)
+    frequencies = np.fft.rfftfreq(n_fft, d=1.0 / sample_rate)
     band = (frequencies >= _CHROMA_LO_HZ) & (frequencies <= _CHROMA_HI_HZ)
     chroma = np.zeros(_SEMITONES, dtype=np.float64)
     if not bool(band.any()):
@@ -294,8 +532,37 @@ def _chroma(frames: npt.NDArray[np.float64], sample_rate: int) -> npt.NDArray[np
     midi = np.rint(
         _SEMITONES * np.log2(np.maximum(frequencies[band], 1.0) / _A4_HZ) + 69.0
     ).astype(int) % _SEMITONES
-    np.add.at(chroma, midi, spectrum[:, band].sum(axis=0))
+    # Potencia armonica sin compresion logaritmica para no amplificar sidelobes en bins vacios
+    energy = np.square(harmonic[:, band]).mean(axis=0)
+    np.add.at(chroma, midi, energy)
+    peak = float(np.max(chroma))
+    if peak > _SILENCE_EPS:
+        chroma = chroma / peak
     return chroma
+
+
+def parse_camelot_tag(raw: str) -> CamelotKey | None:
+    """Convierte etiquetas TKEY/INITIALKEY (Camelot o nota musical) a CamelotKey."""
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return CamelotKey.parse(text)
+    except InvalidAnalysisError:
+        pass
+    normalized = text.replace("♭", "b").replace("♯", "#")
+    match = _KEY_TAG_RE.match(normalized)
+    if match is None:
+        return None
+    note = match.group("note").upper()
+    pc = _NOTE_TO_PC.get(note)
+    if pc is None:
+        return None
+    mode = (match.group("mode") or "").casefold()
+    is_minor = mode in ("m", "min", "minor")
+    if is_minor:
+        return CamelotKey(_MINOR_CAMELOT[pc], "A")
+    return CamelotKey(_MAJOR_CAMELOT[pc], "B")
 
 
 def _profile_scores(
@@ -444,12 +711,12 @@ def _clamp(value: int, low: int, high: int) -> int:
 
 def _frames_to_beats(frames: int, sample_rate: int, hop: int, bpm: float) -> int:
     seconds = frames * hop / sample_rate
-    return int(round(seconds * bpm / 60.0))
+    return round(seconds * bpm / 60.0)
 
 
 def _beats_to_frames(beats: int, sample_rate: int, hop: int, bpm: float) -> int:
     seconds = beats * 60.0 / bpm
-    return max(1, int(round(seconds * sample_rate / hop)))
+    return max(1, round(seconds * sample_rate / hop))
 
 
 # --------------------------------------------------------------------------
@@ -502,11 +769,11 @@ def _bpm_from_kick_times(kick_times_seconds: tuple[float, ...]) -> float | None:
         return None
     period_seconds = gaps[len(gaps) // 2]
     bpm = 60.0 / period_seconds
-    while bpm > _MAX_BPM:
+    while bpm > _AUTO_FOLD_HIGH_BPM and bpm / 2.0 >= _MIN_BPM:
         bpm /= 2.0
-    while bpm < _MIN_BPM:
+    while bpm < _AUTO_FOLD_LOW_BPM and bpm * 2.0 <= _MAX_BPM:
         bpm *= 2.0
-    return round(bpm, 2)
+    return round(min(max(bpm, _MIN_BPM), _MAX_BPM), 2)
 
 
 def _estimate_bpm_from_onsets(
@@ -544,15 +811,24 @@ def _select_bpm(
 
 def _read_bpm_tag(path: Path) -> float | None:
     """Lee BPM/TBPM desde metadatos ffprobe sin convertirlo en requisito."""
+    bpm, _key = _read_audio_tags(path)
+    return bpm
+
+
+def _read_audio_tags(path: Path) -> tuple[float | None, CamelotKey | None]:
+    """Lee BPM/TBPM y TKEY/INITIALKEY desde metadatos ffprobe en una sola llamada."""
     if not path.is_file():
-        return None
+        return None, None
     binary = shutil.which(_FFPROBE_BINARY) or _FFPROBE_BINARY
     command = [
         binary,
         "-v",
         "error",
         "-show_entries",
-        "format_tags=BPM,TBPM:stream_tags=BPM,TBPM",
+        (
+            "format_tags=BPM,TBPM,TKEY,INITIALKEY,INITIAL_KEY,KEY:"
+            "stream_tags=BPM,TBPM,TKEY,INITIALKEY,INITIAL_KEY,KEY"
+        ),
         "-of",
         "json",
         str(path),
@@ -566,23 +842,54 @@ def _read_bpm_tag(path: Path) -> float | None:
             creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except FileNotFoundError:
-        _LOGGER.warning("ffprobe no está disponible para leer BPM tag de %s", path.name)
-        return None
+        _LOGGER.warning("ffprobe no está disponible para leer tags de %s", path.name)
+        return None, None
     except subprocess.TimeoutExpired:
-        _LOGGER.warning("ffprobe excedió el timeout al leer BPM tag de %s", path.name)
-        return None
+        _LOGGER.warning("ffprobe excedió el timeout al leer tags de %s", path.name)
+        return None, None
     if result.returncode != 0:
-        _LOGGER.warning("ffprobe no pudo leer BPM tag de %s", path.name)
-        return None
+        _LOGGER.warning("ffprobe no pudo leer tags de %s", path.name)
+        return None, None
     try:
         payload = cast(
             dict[str, object],
             json.loads(result.stdout.decode("utf-8", errors="replace")),
         )
     except json.JSONDecodeError:
-        _LOGGER.warning("ffprobe devolvió metadatos BPM inválidos para %s", path.name)
+        _LOGGER.warning("ffprobe devolvió metadatos inválidos para %s", path.name)
+        return None, None
+    return _bpm_from_tag_payload(payload), _key_from_tag_payload(payload)
+
+
+def _key_from_tag_payload(payload: dict[str, object]) -> CamelotKey | None:
+    format_data = payload.get("format")
+    if isinstance(format_data, dict):
+        value = _key_from_tags(cast(dict[str, object], format_data).get("tags"))
+        if value is not None:
+            return value
+    streams = payload.get("streams")
+    if not isinstance(streams, list):
         return None
-    return _bpm_from_tag_payload(payload)
+    for stream in streams:
+        if not isinstance(stream, dict):
+            continue
+        value = _key_from_tags(cast(dict[str, object], stream).get("tags"))
+        if value is not None:
+            return value
+    return None
+
+
+def _key_from_tags(raw_tags: object) -> CamelotKey | None:
+    if not isinstance(raw_tags, dict):
+        return None
+    tags = cast(dict[str, object], raw_tags)
+    for key, raw_value in tags.items():
+        if key.casefold() not in _KEY_TAG_KEYS or not isinstance(raw_value, str):
+            continue
+        parsed = parse_camelot_tag(raw_value)
+        if parsed is not None:
+            return parsed
+    return None
 
 
 def _bpm_from_tag_payload(payload: dict[str, object]) -> float | None:

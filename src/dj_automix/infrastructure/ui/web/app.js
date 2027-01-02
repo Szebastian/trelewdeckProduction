@@ -811,11 +811,16 @@ function renderRecording(recording) {
   const dot = $("#record-mix-dot");
   const stats = $("#record-mix-stats");
   const saveAs = $("#record-save-as-btn");
+  const markersBar = $("#record-markers-bar");
   if (!btn || !recording) return;
   const active = Boolean(recording.recording);
   if (text) text.textContent = active ? "Detener" : "Grabar";
   if (dot) dot.classList.toggle("animate-pulse", active);
   btn.classList.toggle("border-apple-red/50", active);
+  if (markersBar) {
+    markersBar.classList.toggle("hidden", !active);
+    markersBar.classList.toggle("inline-flex", active);
+  }
   const hasFile = Boolean(recording.output_path);
   if (saveAs) saveAs.classList.toggle("hidden", active || !hasFile);
   if (stats) {
@@ -1829,9 +1834,18 @@ function renderGateNotice(state) {
   const notice = $("#gate-notice");
   if (notice) {
     notice.classList.toggle("hidden", ready);
-    notice.classList.toggle("flex", !ready);
+    notice.classList.toggle("inline-flex", !ready);
   }
-  if (!ready) setText("#gate-notice-text", gateNoticeMessage(state));
+  if (!ready) {
+    const total = Array.isArray(state.slots) ? state.slots.length : 0;
+    const approved = Number(state.approved_count) || 0;
+    const pending = Math.max(0, total - approved);
+    setText(
+      "#gate-notice-text",
+      total < 2 ? "Fase 1 · sin set" : `Fase 1 · ${pending} pend.`,
+    );
+    if (notice) notice.title = gateNoticeMessage(state);
+  }
   setText("#mixer-status-text", ready ? "EN VIVO" : "PREESCUCHA");
   const mixerDot = $("#mixer-status-dot");
   if (mixerDot) {
@@ -2961,11 +2975,23 @@ function renderDecks(state) {
       `#deck-${suffix}-subtitle`,
       slot ? `Pista ${String(slot.index + 1).padStart(2, "0")} · Energía ${Math.round(clamp01(slot.energy) * 100)}%` : "",
     );
+    const baseBpm = slot
+      ? (Number.isFinite(Number(slot.bpm_raw)) ? Number(slot.bpm_raw) : slot.bpm)
+      : null;
     const syncTel = slot && channel === "B" && slot.sync_telemetry ? slot.sync_telemetry : null;
     const shownBpm = slot
       ? (syncTel ? Number(syncTel.bpm_effective) : slot.bpm)
       : null;
     setText(`#deck-${suffix}-bpm`, shownBpm !== null ? shownBpm.toFixed(1) : "--.--");
+    if (slot && baseBpm !== null && shownBpm !== null) {
+      const pitchPct = baseBpm > 0 ? ((shownBpm - baseBpm) / baseBpm) * 100 : 0;
+      const pitchText = Math.abs(pitchPct) >= 0.05
+        ? ` (${pitchPct > 0 ? "+" : ""}${pitchPct.toFixed(1)}%)`
+        : "";
+      setText(`#deck-${suffix}-bpm-base`, `${baseBpm.toFixed(1)} base${pitchText}`);
+    } else {
+      setText(`#deck-${suffix}-bpm-base`, "-- base");
+    }
     setText(`#deck-${suffix}-key`, formatKey(slot));
     setText(
       `#deck-${suffix}-time`,
@@ -3109,6 +3135,47 @@ function renderDecks(state) {
   }
   const deckBadge = $("#deck-b-badge");
   if (deckBadge) deckBadge.hidden = !pair[1];
+  const anchorEl = $("#set-anchor");
+  const explicitAnchor = anchorEl && anchorEl.value
+    ? String(anchorEl.value).trim().toUpperCase()
+    : "";
+  const derivedKey = (pair[0] && pair[0].camelot)
+    || (state.anchor_keys && state.anchor_keys[0])
+    || "8A";
+  setText(
+    "#key-mode-alpha",
+    explicitAnchor ? `ANCLA: ${explicitAnchor}` : `SET: ${derivedKey}`,
+  );
+  const compatBadge = $("#deck-key-compat");
+  if (compatBadge) {
+    const slotA = pair[0];
+    const slotB = pair[1];
+    if (slotA && slotB && slotA.camelot && slotB.camelot) {
+      const match = camelotCompatible(slotA.camelot, slotB.camelot);
+      const dist = camelotDistance(slotA.camelot, slotB.camelot);
+      compatBadge.textContent = match
+        ? `Δ Key ${slotA.camelot}→${slotB.camelot} OK`
+        : `Δ Key ${dist} (${slotA.camelot}→${slotB.camelot})`;
+      compatBadge.classList.remove("hidden", "bg-apple-greenSoft", "text-apple-green", "bg-apple-amberSoft", "text-apple-amber");
+      compatBadge.classList.add(
+        match ? "bg-apple-greenSoft" : "bg-apple-amberSoft",
+        match ? "text-apple-green" : "text-apple-amber",
+      );
+      compatBadge.title = match
+        ? "Tonalidades armónicamente compatibles en Camelot"
+        : "Tensión o choque armónico en la rueda de Camelot";
+    } else {
+      compatBadge.classList.add("hidden");
+    }
+  }
+}
+
+function camelotDistance(keyA, keyB) {
+  const numA = Number.parseInt(String(keyA || ""), 10);
+  const numB = Number.parseInt(String(keyB || ""), 10);
+  if (!Number.isInteger(numA) || !Number.isInteger(numB)) return 0;
+  const gap = Math.abs(numA - numB);
+  return Math.min(gap, 12 - gap);
 }
 
 function livePlaybackSignature(state) {
@@ -3181,7 +3248,7 @@ function liveTransitionLabel(slot, state) {
     : [];
   const bars = overlaps[slot.index - 1];
   if (!Number.isFinite(bars)) return "Transición";
-  return bars > 0 ? `Crossfade ${bars}B` : "Corte";
+  return bars > 0 ? `Fader/EQ ${bars}B` : "Corte";
 }
 
 function liveEnergyTone(percent) {
@@ -3190,7 +3257,31 @@ function liveEnergyTone(percent) {
   return "text-apple-green";
 }
 
-function liveKeyTone(slot, state) {
+function liveBaseBpm(slot) {
+  const raw = Number(slot && slot.bpm_raw);
+  if (Number.isFinite(raw) && raw > 0) return raw;
+  const bpm = Number(slot && slot.bpm);
+  return Number.isFinite(bpm) && bpm > 0 ? bpm : 0;
+}
+
+function liveAnchorKey(state) {
+  const anchorEl = $("#set-anchor");
+  const explicit = anchorEl && anchorEl.value
+    ? String(anchorEl.value).trim().toUpperCase()
+    : "";
+  if (explicit) return explicit;
+  const fromState = state.anchor_keys && state.anchor_keys[0];
+  if (fromState) return String(fromState).trim().toUpperCase();
+  const first = state.slots && state.slots[0];
+  return first && first.camelot ? String(first.camelot).trim().toUpperCase() : "";
+}
+
+function liveKeyTone(slot, state, anchorKey) {
+  if (anchorKey && slot.camelot) {
+    return camelotCompatible(anchorKey, slot.camelot)
+      ? "text-apple-green"
+      : "text-apple-amber";
+  }
   if (state.selected_index === slot.index) return "text-apple-blueText";
   if (slot.index === 0) return "text-apple-secondary";
   const previous = state.slots[slot.index - 1];
@@ -3220,22 +3311,42 @@ function renderLiveRow(slot, state) {
   const statusMarkup = status.pill
     ? `<span class="px-2.5 py-1 rounded-full ${status.classes} text-[11px] font-mono font-semibold whitespace-nowrap">${escapeHtml(status.label)}</span>`
     : `<span class="text-[12px] font-medium ${status.classes} whitespace-nowrap">${escapeHtml(status.label)}</span>`;
+  const baseBpm = liveBaseBpm(slot);
+  const anchorKey = liveAnchorKey(state);
+  const keyText = formatKey(slot);
+  const keyDistance = anchorKey && slot.camelot ? camelotDistance(anchorKey, slot.camelot) : null;
+  const keyDelta = keyDistance === null
+    ? ""
+    : `<span class="ml-1.5 text-[10px] font-mono ${liveKeyTone(slot, state, anchorKey)} whitespace-nowrap" title="Δ Key vs ${escapeHtml(anchorKey)}">Δ ${keyDistance}</span>`;
+  const badges = [
+    slot.manual_override
+      ? '<span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full bg-apple-blueSoft text-apple-blueText text-[10px] font-mono font-semibold">MANUAL</span>'
+      : "",
+    slot.needs_review
+      ? '<span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full bg-apple-amberSoft text-apple-amber text-[10px] font-mono font-semibold" title="BPM fuera de rango techno o baja confianza">REVISAR</span>'
+      : "",
+    degraded
+      ? '<span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full bg-apple-amberSoft text-apple-amber text-[11px] font-medium">Datos incompletos</span>'
+      : "",
+  ].join("");
   return `<tr data-index="${slot.index}" class="${rowClasses.join(" ")}" title="${path}">
     <td class="pl-5 pr-2 py-3 font-mono text-[12px] tabular-nums ${indexTone}">${String(slot.index + 1).padStart(2, "0")}</td>
     <td class="px-3 py-3 w-full max-w-0">
-      <div class="flex flex-col min-w-0">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-[13px] font-medium text-apple-text truncate" title="${title}">${title}</span>
-          ${degraded ? '<span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full bg-apple-amberSoft text-apple-amber text-[11px] font-medium">Datos incompletos</span>' : ''}
-        </div>
-        <span class="text-[12px] text-apple-secondary truncate" title="${path}">${path}</span>
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-[13px] font-medium text-apple-text truncate" title="${path}">${title}</span>
+        ${badges}
+        <button type="button" class="live-edit-btn shrink-0" data-action="edit-track" data-index="${slot.index}" title="Editar BPM y tono" aria-label="Editar BPM y tono de ${title}">
+          <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+        </button>
       </div>
     </td>
-    <td class="px-3 py-3 font-mono text-[13px] tabular-nums text-apple-text whitespace-nowrap">${slot.bpm.toFixed(1)}</td>
-    <td class="px-3 py-3 font-mono text-[13px] font-semibold ${liveKeyTone(slot, state)} whitespace-nowrap">${escapeHtml(formatKey(slot))}</td>
+    <td class="px-3 py-3 font-mono text-[13px] tabular-nums text-apple-text whitespace-nowrap">${baseBpm.toFixed(1)}</td>
+    <td class="px-3 py-3 font-mono text-[13px] font-semibold whitespace-nowrap">
+      <span class="${liveKeyTone(slot, state, anchorKey)}">${escapeHtml(keyText)}</span>${keyDelta}
+    </td>
     <td class="px-3 py-3 font-mono text-[12px] tabular-nums ${liveEnergyTone(energyPercent)} whitespace-nowrap">${energyPercent}%</td>
     <td class="px-3 py-3 font-mono text-[12px] text-apple-secondary whitespace-nowrap">${escapeHtml(liveTransitionLabel(slot, state))}</td>
-    <td class="px-3 py-3 font-mono text-[12px] tabular-nums text-apple-secondary whitespace-nowrap">${formatDuration(slot.duration_beats, slot.bpm)}</td>
+    <td class="px-3 py-3 font-mono text-[12px] tabular-nums text-apple-secondary whitespace-nowrap">${formatDuration(slot.duration_beats, baseBpm)}</td>
     <td class="pl-3 pr-5 py-3 text-right">${statusMarkup}</td>
   </tr>`;
 }
@@ -4282,6 +4393,9 @@ function updateFlowStep(step) {
     else button.removeAttribute("aria-current");
   });
 
+  const stepper = $("#flow-stepper");
+  if (stepper) stepper.classList.toggle("is-compact", flowStep === 4);
+
   const stage = $("#drop-stage");
   if (stage) stage.classList.toggle("hidden", flowStep !== 1);
   syncStageContinue();
@@ -4299,6 +4413,9 @@ function advanceFlowAfterImport() {
 }
 
 function bindStageDrop() {
+  const stepper = $("#flow-stepper");
+  if (stepper) stepper.classList.toggle("is-compact", flowStep === 4);
+
   const stage = $("#drop-stage");
   if (!stage) return;
   const frame = $("#drop-frame");
@@ -4443,6 +4560,69 @@ async function importAudio() {
   if (state) {
     resetCandidateDisplay();
     advanceFlowAfterImport();
+  }
+}
+
+let trackEditorIndex = null;
+
+function openTrackEditor(index) {
+  if (!appState || !Array.isArray(appState.slots)) return;
+  const slot = appState.slots[index];
+  if (!slot) return;
+  trackEditorIndex = index;
+  const dialog = $("#track-edit-dialog");
+  const bpmInput = $("#track-edit-bpm");
+  const keyInput = $("#track-edit-key");
+  const errorEl = $("#track-edit-error");
+  if (!dialog || !bpmInput || !keyInput) return;
+  setText("#track-edit-title", `Editar BPM y tono · Pista ${String(index + 1).padStart(2, "0")}`);
+  setText("#track-edit-path", displayTitle(slot));
+  bpmInput.value = liveBaseBpm(slot).toFixed(1);
+  keyInput.value = String(slot.camelot || "");
+  if (errorEl) {
+    errorEl.textContent = "";
+    errorEl.hidden = true;
+    errorEl.classList.add("hidden");
+  }
+  dialog.classList.remove("hidden");
+  bpmInput.focus();
+  bpmInput.select?.();
+}
+
+function closeTrackEditor() {
+  const dialog = $("#track-edit-dialog");
+  if (dialog) dialog.classList.add("hidden");
+  trackEditorIndex = null;
+}
+
+async function saveTrackEditor(event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault();
+  if (trackEditorIndex === null) return;
+  const bpmInput = $("#track-edit-bpm");
+  const keyInput = $("#track-edit-key");
+  const errorEl = $("#track-edit-error");
+  const bpmValue = Number(bpmInput ? bpmInput.value : NaN);
+  const keyValue = String(keyInput ? keyInput.value : "").trim().toUpperCase();
+  const showError = (message) => {
+    if (!errorEl) return;
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+    errorEl.classList.remove("hidden");
+  };
+  if (!Number.isFinite(bpmValue) || bpmValue <= 0) {
+    showError("Ingresá un BPM válido (por ejemplo 142.0).");
+    return;
+  }
+  if (!/^([1-9]|1[0-2])[AB]$/.test(keyValue)) {
+    showError("Tono Camelot inválido. Usá formato 8A o 8B.");
+    return;
+  }
+  try {
+    await invoke("update_track_metadata", trackEditorIndex, bpmValue, keyValue);
+    closeTrackEditor();
+    notify("Override manual guardado.");
+  } catch (error) {
+    showError(String(error && error.message ? error.message : error));
   }
 }
 
@@ -4680,6 +4860,11 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    const editor = $("#track-edit-dialog");
+    if (editor && !editor.classList.contains("hidden")) {
+      closeTrackEditor();
+      return;
+    }
     const logs = $("#logs-dialog");
     if (logs && !logs.classList.contains("hidden")) {
       closeLogs();
@@ -4844,6 +5029,12 @@ function bindEvents() {
   bindEvent("#dual-play-btn", "click", toggleAutomix);
   bindEvent("#record-mix-btn", "click", () => invoke("toggle_recording"));
   bindEvent("#record-mix-stats", "click", () => invoke("open_recording_folder"));
+  $$("[data-mix-marker]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const marker = button.dataset.mixMarker;
+      if (marker) invoke("record_mix_marker", marker);
+    });
+  });
   bindEvent("#record-save-as-btn", "click", () => invoke("save_recording_as"));
   bindEvent("#rb-zoom-in", "click", () => {
     const idx = Math.max(0, WAVE_ZOOM_ORDER.indexOf(String(playbackView.A.bars || DEFAULT_WAVE_ZOOM_BARS)));
@@ -4858,12 +5049,25 @@ function bindEvents() {
   const liveBody = $("#live-tbody");
   if (liveBody) {
     liveBody.addEventListener("click", async (event) => {
+      const editButton = event.target.closest("[data-action='edit-track']");
+      if (editButton) {
+        event.stopPropagation?.();
+        const editIndex = Number(editButton.dataset.index);
+        if (Number.isInteger(editIndex)) openTrackEditor(editIndex);
+        return;
+      }
       const row = event.target.closest("tr[data-index]");
       if (!row) return;
       const index = Number(row.dataset.index);
       if (Number.isInteger(index)) await selectSlot(index);
     });
   }
+  bindEvent("#track-edit-close", "click", closeTrackEditor);
+  bindEvent("#track-edit-cancel", "click", closeTrackEditor);
+  bindEvent("#track-edit-dialog", "click", (event) => {
+    if (event.target === event.currentTarget) closeTrackEditor();
+  });
+  bindEvent("#track-edit-form", "submit", saveTrackEditor);
 
   $$("#main-nav button").forEach((button) => button.addEventListener("click", () => {
     switchTab(button.dataset.tab);

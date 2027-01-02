@@ -12,7 +12,7 @@ from ..domain.models import (
     SetPlan,
     TrackAnalysis,
 )
-from ..domain.policies import condition_set_plan
+from ..domain.policies import condition_set_plan, resolve_pool_bpm_octaves
 from ..domain.ports import AudioAnalyzer, PlanRepository, TrackRepository
 from .build_plan import BuildPlan
 
@@ -41,7 +41,9 @@ class OrganizeTracks:
     def execute(self, paths: Sequence[Path]) -> SetPlan:
         if not paths:
             raise InvalidAnalysisError("no se recibio ninguna pista para organizar")
-        analyses = tuple(self._analyze(path) for path in paths)
+        analyses = resolve_pool_bpm_octaves(
+            tuple(self._analyze(path) for path in paths)
+        )
         self._tracks.save_many(analyses)
         return self._build_and_save_plan(analyses)
 
@@ -55,7 +57,7 @@ class OrganizeTracks:
         legacy_tracks = tuple(
             track
             for path, track in analyses_by_path.items()
-            if track.energy_features is None and path not in new_paths
+            if track.energy_features is None and not track.manual_override and path not in new_paths
         )
         refreshable = tuple(track for track in legacy_tracks if track.path.is_file())
         unavailable = tuple(track for track in legacy_tracks if not track.path.is_file())
@@ -66,10 +68,12 @@ class OrganizeTracks:
                 track.path,
             )
         refreshed = tuple(self._analyze(track.path) for track in refreshable)
-        self._tracks.save_many((*new_analyses, *refreshed))
         analyses_by_path.update((track.path, track) for track in new_analyses)
         analyses_by_path.update((track.path, track) for track in refreshed)
-        return self._build_and_save_plan(tuple(analyses_by_path.values()))
+        resolved_pool = resolve_pool_bpm_octaves(tuple(analyses_by_path.values()))
+        resolved_by_path = {track.path: track for track in resolved_pool}
+        self._tracks.save_many(resolved_pool)
+        return self._build_and_save_plan(tuple(resolved_by_path.values()))
 
     def reanalyze(self, path: Path) -> SetPlan:
         """Reanaliza una pista existente, ignorando su valor BPM cacheado."""
@@ -121,7 +125,17 @@ class OrganizeTracks:
         context: str = "analyze",
     ) -> TrackAnalysis:
         resolved = self._resolve(path)
+        existing = next(
+            (track for track in self._tracks.all() if track.path == resolved),
+            None,
+        )
+        if existing is not None and existing.manual_override and context != "forced_reanalyze":
+            _LOGGER.info("Se conserva manual_override=true para %s", resolved)
+            return existing
         analysis = self._analyzer.analyze(resolved)
+        if existing is not None and existing.manual_override:
+            _LOGGER.info("Se preserva manual_override=true tras re-escaneo de %s", resolved)
+            return existing
         if cached_bpm is not None:
             analysis = replace(analysis, bpm_cached=cached_bpm)
         self._log_bpm_audit(analysis, context=context)

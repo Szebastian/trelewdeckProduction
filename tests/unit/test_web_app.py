@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import time
 from collections.abc import Sequence
 from dataclasses import replace
@@ -20,6 +21,7 @@ from dj_automix.domain.models import (
     SetPlan,
     TrackAnalysis,
 )
+from dj_automix.infrastructure.audio.master_recorder import MasterRecorder
 from dj_automix.infrastructure.persistence import paths
 from dj_automix.infrastructure.persistence.sqlite_meta import SqliteMetaRepository
 from dj_automix.infrastructure.persistence.sqlite_plan import SqlitePlanRepository
@@ -72,6 +74,9 @@ class FakePreviewPlayer:
 
 
 class FakeAnalyzer:
+    def __init__(self, **_kwargs: object) -> None:
+        pass
+
     def analyze(self, path: Path) -> TrackAnalysis:
         return replace(_plan(path.parent).slots[0].track, path=path)
 
@@ -284,7 +289,7 @@ def test_web_forced_reanalysis_bypasses_cached_bpm(
     monkeypatch.setattr(web_app, "SqlitePlanRepository", lambda: plan_repository)
     monkeypatch.setattr(web_app, "SqliteTrackRepository", lambda: track_repository)
     monkeypatch.setattr(web_app, "AudioPreviewPlayer", lambda _cfg: player)
-    monkeypatch.setattr(web_app, "FfmpegAudioAnalyzer", lambda: analyzer)
+    monkeypatch.setattr(web_app, "FfmpegAudioAnalyzer", lambda **_kw: analyzer)
 
     api = web_app.WebViewApi(MixerConfig())
     state = api.reanalyze_active_track("A")
@@ -811,3 +816,110 @@ def test_import_error_logging_is_isolated_under_pytest(
     assert path != operational
     assert not operational.exists()
     assert path.name.startswith("dj_automix_pytest_")
+
+
+def test_web_manual_track_metadata_override_survives_reanalysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "store.sqlite"
+    plan_repository = SqlitePlanRepository(db_path)
+    track_repository = SqliteTrackRepository(db_path)
+    plan = _plan(tmp_path)
+    for path in tuple(slot.track.path for slot in plan.slots):
+        path.touch()
+    plan_repository.save(plan)
+    track_repository.save_many(tuple(slot.track for slot in plan.slots))
+    player = FakePreviewPlayer()
+    import_directory = tmp_path / "application-data"
+    monkeypatch.setattr(paths, "ensure_data_dir", lambda: import_directory)
+    monkeypatch.setattr(web_app, "SqlitePlanRepository", lambda: plan_repository)
+    monkeypatch.setattr(web_app, "SqliteTrackRepository", lambda: track_repository)
+    monkeypatch.setattr(web_app, "AudioPreviewPlayer", lambda _cfg: player)
+    monkeypatch.setattr(
+        web_app, "FfmpegAudioAnalyzer", lambda **_kw: ForcedReanalysisAnalyzer()
+    )
+
+    api = web_app.WebViewApi(MixerConfig())
+    edited = api.update_track_metadata(0, bpm=147.5, key="10b")
+    slot = edited["slots"][0]
+    assert slot["bpm"] == 147.5
+    assert slot["bpm_raw"] == 147.5
+    assert slot["camelot"] == "10B"
+    assert slot["bpm_source"] == "manual"
+    assert slot["key_source"] == "manual"
+    assert slot["manual_override"] is True
+    assert slot["needs_review"] is False
+    stored = next(t for t in track_repository.all() if t.path == plan.slots[0].track.path)
+    assert stored.manual_override is True
+    assert stored.bpm == 147.5
+    assert str(stored.camelot) == "10B"
+
+    # El re-análisis forzado no debe pisar el override manual.
+    forced = api.reanalyze_active_track("A")
+    forced_slot = forced["slots"][0]
+    assert forced_slot["bpm"] == 147.5
+    assert forced_slot["bpm_raw"] == 147.5
+    assert forced_slot["camelot"] == "10B"
+    assert forced_slot["manual_override"] is True
+
+    with pytest.raises(DomainError):
+        api.update_track_metadata(0, bpm=140.0, key="13Z")
+    with pytest.raises(DomainError):
+        api.update_track_metadata(0, bpm=10.0)
+    api.close()
+
+
+def test_web_recording_sidecar_contains_keys_and_markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "store.sqlite"
+    plan_repository = SqlitePlanRepository(db_path)
+    track_repository = SqliteTrackRepository(db_path)
+    plan = _plan(tmp_path)
+    slot_b = plan.slots[1]
+    plan = SetPlan(
+        (
+            plan.slots[0],
+            replace(
+                slot_b,
+                track=replace(slot_b.track, camelot=CamelotKey(9, "A")),
+            ),
+        )
+    )
+    plan_repository.save(plan)
+    track_repository.save_many(tuple(slot.track for slot in plan.slots))
+    recorder = MasterRecorder(sample_rate=48_000, channels=2)
+    player = FakePreviewPlayer()
+    player.recorder = recorder  # type: ignore[attr-defined]
+    player.recording_status = recorder.status  # type: ignore[attr-defined]
+    data_dir = tmp_path / "application-data"
+    monkeypatch.setattr(web_app, "SqlitePlanRepository", lambda: plan_repository)
+    monkeypatch.setattr(web_app, "SqliteTrackRepository", lambda: track_repository)
+    monkeypatch.setattr(web_app, "AudioPreviewPlayer", lambda _cfg: player)
+    monkeypatch.setattr(paths, "ensure_data_dir", lambda: data_dir)
+
+    api = web_app.WebViewApi(MixerConfig())
+    state = api.toggle_recording()
+    assert state["recording"]["recording"] is True
+    api.record_mix_marker("MARK_IN")
+    api.record_mix_marker("SWAP_LOW")
+    api.record_mix_marker("MARK_OUT")
+    stopped = recorder.stop()
+    assert stopped.sidecar_path is not None
+    lines = [
+        json.loads(line)
+        for line in Path(stopped.sidecar_path).read_text(encoding="utf-8").splitlines()
+    ]
+    start = lines[0]
+    assert start["key_a"] == "8A"
+    assert start["key_b"] == "9A"
+    assert start["camelot_distance"] == 1
+    assert start["is_harmonic_match"] is True
+    markers = [entry for entry in lines if entry.get("event") == "mix_marker"]
+    assert [entry["marker"] for entry in markers] == ["MARK_IN", "SWAP_LOW", "MARK_OUT"]
+    for entry in markers:
+        assert entry["key_a"] == "8A"
+        assert entry["key_b"] == "9A"
+        assert entry["camelot_distance"] == 1
+        assert entry["is_harmonic_match"] is True
+    api.close()

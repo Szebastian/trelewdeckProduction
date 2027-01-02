@@ -90,7 +90,12 @@ def _cmd_organize(args: argparse.Namespace) -> int:
     cfg = MixerConfig()
     tracks = _collect_tracks(args.paths)
     service = OrganizeTracks(
-        FfmpegAudioAnalyzer(),
+        FfmpegAudioAnalyzer(
+            target_min_bpm=cfg.target_min_bpm,
+            target_max_bpm=cfg.target_max_bpm,
+            review_min_bpm=cfg.review_min_bpm,
+            review_max_bpm=cfg.review_max_bpm,
+        ),
         SqliteTrackRepository(),
         SqlitePlanRepository(),
         cfg,

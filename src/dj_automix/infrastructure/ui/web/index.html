@@ -77,7 +77,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20270102-startup-skeleton">
+    <link rel="stylesheet" href="style.css?v=20270102-mix-pipeline">
   </head>
   <body class="bg-apple-bg text-apple-text font-sans antialiased selection:bg-apple-blue/30 selection:text-white prep-mode app-loading">
     <!-- Skeleton loading de arranque (CSS puro, visible antes de cargar datos) -->
@@ -147,8 +147,8 @@
 
           <div class="flex items-center gap-2">
             <div class="inline-flex items-center p-0.5 rounded-full bg-apple-surface border border-apple-hairline" role="group" aria-label="Formato de tonalidad">
-              <button id="key-mode-alpha" type="button" aria-pressed="true" class="key-toggle is-active px-2.5 py-1 rounded-full text-[12px] font-mono font-medium transition-colors">8A</button>
-              <button id="key-mode-classic" type="button" aria-pressed="false" class="key-toggle px-2.5 py-1 rounded-full text-[12px] font-mono font-medium transition-colors">Am</button>
+              <button id="key-mode-alpha" type="button" aria-pressed="true" class="key-toggle is-active px-2.5 py-1 rounded-full text-[11px] font-mono font-medium transition-colors" title="Notación Camelot del set / ancla">SET: 8A</button>
+              <button id="key-mode-classic" type="button" aria-pressed="false" class="key-toggle px-2.5 py-1 rounded-full text-[11px] font-mono font-medium transition-colors" title="Notación musical clásica">Am</button>
             </div>
             <button id="logs-open" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-apple-surface border border-apple-hairline text-[12px] font-medium text-apple-text hover:bg-apple-hover transition-colors">
               <span class="material-symbols-outlined text-[15px]" aria-hidden="true">receipt_long</span>
@@ -586,29 +586,26 @@
         </div>
       </div>
 
-      <main id="mix-view" class="hidden flex-1 min-w-0 flex flex-col gap-5">
-        <!-- 0. AVISO DE GATE (solo visible si Fase 1 no está 100% aprobada) -->
-        <div id="gate-notice" class="items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-apple-surface border border-apple-amber/30 hidden" role="status">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="material-symbols-outlined text-[18px] text-apple-amber shrink-0" aria-hidden="true">lock</span>
-            <span id="gate-notice-text" class="text-[12px] font-medium text-apple-text">Fase 1 incompleta: puedes preescuchar y ajustar la cabina; aprueba el 100 % para habilitar el render final.</span>
-          </div>
-          <button id="gate-notice-cta" type="button" class="shrink-0 px-3.5 py-1.5 rounded-full bg-apple-elevated hover:bg-apple-hover border border-apple-hairlineStrong text-apple-text text-[12px] font-semibold transition-colors">Aprobar en Preparar</button>
-        </div>
-
-        <!-- 1. PARALLEL WAVEFORMS RACK (Rekordbox Stacked Style) -->
+      <main id="mix-view" class="hidden flex-1 min-w-0 flex flex-col gap-3.5">
+        <!-- 1. PARALLEL WAVEFORMS RACK (Stacked View) -->
         <section class="rounded-xl bg-black border border-white/10 overflow-hidden flex flex-col">
           <!-- Dual Player Header Bar -->
-          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-1.5 border-b border-white/10 bg-[#111316]">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 border-b border-white/10 bg-[#111316]">
             <div class="flex flex-wrap items-center gap-2 min-w-0">
               <span class="text-[11px] font-semibold tracking-tight text-apple-text">Set actual</span>
               <span class="text-white/20">·</span>
               <span class="text-[11px] font-medium text-apple-secondary">Cabina</span>
               <span id="gate-badge" class="px-2 py-0.5 rounded bg-apple-greenSoft text-apple-green text-[10px] font-mono font-semibold leading-none">PLAN APROBADO</span>
+              <span id="deck-key-compat" class="hidden px-2 py-0.5 rounded text-[10px] font-mono font-semibold leading-none" title="Compatibilidad armónica entre Deck A y Deck B">Δ Key --</span>
               <span id="dual-player-status" class="text-[10px] font-mono tabular-nums text-apple-secondary">Sin pistas en cabina</span>
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <div id="record-markers-bar" class="hidden items-center gap-1" role="group" aria-label="Marcadores de grabación">
+                <button type="button" data-mix-marker="MARK_IN" class="record-marker-btn px-2 py-1 rounded bg-[#1b1e23] hover:bg-apple-blueSoft border border-apple-blue/40 text-apple-blueText text-[10px] font-mono font-semibold transition-colors">MARK IN</button>
+                <button type="button" data-mix-marker="SWAP_LOW" class="record-marker-btn px-2 py-1 rounded bg-[#1b1e23] hover:bg-apple-amberSoft border border-apple-amber/40 text-apple-amber text-[10px] font-mono font-semibold transition-colors">SWAP LOW</button>
+                <button type="button" data-mix-marker="MARK_OUT" class="record-marker-btn px-2 py-1 rounded bg-[#1b1e23] hover:bg-apple-greenSoft border border-apple-green/40 text-apple-green text-[10px] font-mono font-semibold transition-colors">MARK OUT</button>
+              </div>
               <button type="button" id="record-mix-btn" title="Graba el bus MASTER (WAV) y su sidecar JSONL de telemetría" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#1b1e23] hover:bg-[#24282f] border border-white/15 text-apple-text text-[11px] font-medium transition-colors">
                 <span id="record-mix-dot" class="w-2 h-2 rounded-full bg-apple-red" aria-hidden="true"></span>
                 <span id="record-mix-text">Grabar</span>
@@ -618,6 +615,11 @@
                 <span class="material-symbols-outlined text-[12px]" aria-hidden="true">save</span>
                 <span>Guardar como</span>
               </button>
+              <div id="gate-notice" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-apple-amberSoft border border-apple-amber/35 text-[10px] font-medium text-apple-amber" role="status">
+                <span class="material-symbols-outlined text-[13px] shrink-0" aria-hidden="true">lock</span>
+                <span id="gate-notice-text" class="whitespace-nowrap">Fase 1 pendiente</span>
+                <button id="gate-notice-cta" type="button" class="underline underline-offset-2 text-apple-text hover:text-white font-semibold whitespace-nowrap">Aprobar</button>
+              </div>
               <button type="button" id="dual-play-btn" title="Reproduce el set con transiciones automáticas por compás" class="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-apple-blueCta hover:bg-apple-blueCtaHover text-white text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
                 <span id="dual-play-icon" class="material-symbols-outlined text-[14px]" aria-hidden="true">play_arrow</span>
                 <span id="dual-play-text">Mezcla automática</span>
@@ -637,7 +639,10 @@
             <div class="flex items-center gap-3 text-[11px] font-mono tabular-nums shrink-0">
               <span id="deck-a-time" class="text-apple-secondary">--:-- / --:--</span>
               <span class="h-3 w-px bg-white/15" aria-hidden="true"></span>
-              <span class="text-white font-semibold text-[13px]"><span id="deck-a-bpm">--.--</span> <span class="text-[9px] text-apple-muted font-normal">BPM</span></span>
+              <span class="flex flex-col items-end leading-tight">
+                <span class="text-white font-semibold text-[13px]"><span id="deck-a-bpm">--.--</span> <span class="text-[9px] text-apple-muted font-normal">BPM</span></span>
+                <span id="deck-a-bpm-base" class="text-[9px] text-apple-muted font-mono tabular-nums">-- base</span>
+              </span>
               <span id="deck-a-key" class="px-1.5 py-0.5 rounded bg-apple-blueSoft text-apple-blueText font-semibold text-[10px]">--</span>
               <button type="button" id="reanalyze-a" disabled title="Forzar re-análisis BPM del Deck A" class="inline-flex items-center justify-center w-6 h-6 rounded bg-[#181a1f] hover:bg-[#22252c] border border-white/15 text-apple-secondary hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed">
                 <span class="material-symbols-outlined text-[13px]" aria-hidden="true">refresh</span>
@@ -705,7 +710,7 @@
           <!-- Deck B Micro-Divider Chrome -->
           <div class="flex items-center justify-between px-3 py-0.5 bg-[#14161a] border-y border-white/10 text-[9px] font-mono text-apple-muted">
             <span class="px-1.5 py-[1px] rounded-[2px] bg-[#ff9f0a]/20 text-apple-amber font-semibold">B</span>
-            <span class="text-white/35">REKORDBOX STACKED VIEW · 48kHz</span>
+            <span class="text-white/35">STACKED VIEW · 48kHz</span>
           </div>
 
           <!-- Overview B (edge-to-edge on pure black) -->
@@ -728,7 +733,10 @@
             <div class="flex items-center gap-3 text-[11px] font-mono tabular-nums shrink-0">
               <span id="deck-b-time" class="text-apple-secondary">--:-- / --:--</span>
               <span class="h-3 w-px bg-white/15" aria-hidden="true"></span>
-              <span class="text-white font-semibold text-[13px]"><span id="deck-b-bpm">--.--</span> <span class="text-[9px] text-apple-muted font-normal">BPM</span></span>
+              <span class="flex flex-col items-end leading-tight">
+                <span class="text-white font-semibold text-[13px]"><span id="deck-b-bpm">--.--</span> <span class="text-[9px] text-apple-muted font-normal">BPM</span></span>
+                <span id="deck-b-bpm-base" class="text-[9px] text-apple-muted font-mono tabular-nums">-- base</span>
+              </span>
               <span id="deck-b-key" class="px-1.5 py-0.5 rounded bg-apple-amberSoft text-apple-amber font-semibold text-[10px]">--</span>
               <button type="button" id="reanalyze-b" disabled title="Forzar re-análisis BPM del Deck B" class="inline-flex items-center justify-center w-6 h-6 rounded bg-[#181a1f] hover:bg-[#22252c] border border-white/15 text-apple-secondary hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed">
                 <span class="material-symbols-outlined text-[13px]" aria-hidden="true">refresh</span>
@@ -817,7 +825,7 @@
             <!-- Channel Strips + Center VU Meter -->
             <div class="grid grid-cols-11 gap-2 items-center">
               <!-- Channel A Strip (4 cols) -->
-              <div class="col-span-4 flex flex-col items-center gap-2">
+              <div class="col-span-4 flex flex-col items-center gap-2 mixer-channel-strip mixer-channel-a">
                 <span class="text-[11px] font-mono font-semibold text-apple-blueText">CH A</span>
 
                 <!-- Rotary EQ Knobs A (HI -> MID -> LOW) -->
@@ -834,7 +842,7 @@
                     <input id="high-a" data-channel="A" data-control="high" type="range" min="0" max="1" step="0.005" value="0.5" aria-label="Agudos Canal A" class="hw-knob-range">
                     </label>
                     <div class="inline-flex items-center gap-1">
-                      <small id="value-high-a" class="text-[9px] font-mono tabular-nums text-apple-muted leading-none">0.0 dB</small>
+                      <small id="value-high-a" class="eq-readout text-[9px] font-mono tabular-nums text-apple-text/90 leading-none">0.0 dB</small>
                       <button type="button" data-kill-channel="A" data-kill-band="high" class="eq-kill-btn" title="Corte total (KILL)">K</button>
                     </div>
                   </div>
@@ -850,7 +858,7 @@
                       <input id="mid-a" data-channel="A" data-control="mid" type="range" min="0" max="1" step="0.005" value="0.5" aria-label="Medios Canal A" class="hw-knob-range">
                     </label>
                     <div class="inline-flex items-center gap-1">
-                      <small id="value-mid-a" class="text-[9px] font-mono tabular-nums text-apple-muted leading-none">0.0 dB</small>
+                      <small id="value-mid-a" class="eq-readout text-[9px] font-mono tabular-nums text-apple-text/90 leading-none">0.0 dB</small>
                       <button type="button" data-kill-channel="A" data-kill-band="mid" class="eq-kill-btn" title="Corte total (KILL)">K</button>
                     </div>
                   </div>
@@ -866,7 +874,7 @@
                       <input id="low-a" data-channel="A" data-control="low" type="range" min="0" max="1" step="0.005" value="0.5" aria-label="Graves Canal A" class="hw-knob-range">
                     </label>
                     <div class="inline-flex items-center gap-1">
-                      <small id="value-low-a" class="text-[9px] font-mono tabular-nums text-apple-muted leading-none">0.0 dB</small>
+                      <small id="value-low-a" class="eq-readout text-[9px] font-mono tabular-nums text-apple-text/90 leading-none">0.0 dB</small>
                       <button type="button" data-kill-channel="A" data-kill-band="low" class="eq-kill-btn" title="Corte total (KILL)">K</button>
                     </div>
                   </div>
@@ -913,7 +921,7 @@
               </div>
 
               <!-- Channel B Strip (4 cols) -->
-              <div class="col-span-4 flex flex-col items-center gap-2">
+              <div class="col-span-4 flex flex-col items-center gap-2 mixer-channel-strip mixer-channel-b">
                 <span class="text-[11px] font-mono font-semibold text-apple-amber">CH B</span>
 
                 <!-- Rotary EQ Knobs B (HI -> MID -> LOW) -->
@@ -930,7 +938,7 @@
                       <input id="high-b" data-channel="B" data-control="high" type="range" min="0" max="1" step="0.005" value="0.5" aria-label="Agudos Canal B" class="hw-knob-range">
                     </label>
                     <div class="inline-flex items-center gap-1">
-                      <small id="value-high-b" class="text-[9px] font-mono tabular-nums text-apple-muted leading-none">0.0 dB</small>
+                      <small id="value-high-b" class="eq-readout text-[9px] font-mono tabular-nums text-apple-text/90 leading-none">0.0 dB</small>
                       <button type="button" data-kill-channel="B" data-kill-band="high" class="eq-kill-btn" title="Corte total (KILL)">K</button>
                     </div>
                   </div>
@@ -946,7 +954,7 @@
                       <input id="mid-b" data-channel="B" data-control="mid" type="range" min="0" max="1" step="0.005" value="0.5" aria-label="Medios Canal B" class="hw-knob-range">
                     </label>
                     <div class="inline-flex items-center gap-1">
-                      <small id="value-mid-b" class="text-[9px] font-mono tabular-nums text-apple-muted leading-none">0.0 dB</small>
+                      <small id="value-mid-b" class="eq-readout text-[9px] font-mono tabular-nums text-apple-text/90 leading-none">0.0 dB</small>
                       <button type="button" data-kill-channel="B" data-kill-band="mid" class="eq-kill-btn" title="Corte total (KILL)">K</button>
                     </div>
                   </div>
@@ -962,7 +970,7 @@
                       <input id="low-b" data-channel="B" data-control="low" type="range" min="0" max="1" step="0.005" value="0.5" aria-label="Graves Canal B" class="hw-knob-range">
                     </label>
                     <div class="inline-flex items-center gap-1">
-                      <small id="value-low-b" class="text-[9px] font-mono tabular-nums text-apple-muted leading-none">0.0 dB</small>
+                      <small id="value-low-b" class="eq-readout text-[9px] font-mono tabular-nums text-apple-text/90 leading-none">0.0 dB</small>
                       <button type="button" data-kill-channel="B" data-kill-band="low" class="eq-kill-btn" title="Corte total (KILL)">K</button>
                     </div>
                   </div>
@@ -1329,6 +1337,33 @@
         </div>
       </section>
 
+      <section id="track-edit-dialog" class="logs-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="track-edit-title">
+        <div class="logs-panel track-edit-panel">
+          <div class="logs-heading">
+            <div>
+              <h2 id="track-edit-title">Editar BPM y tono</h2>
+              <p id="track-edit-path" class="logs-path"></p>
+            </div>
+            <button id="track-edit-close" class="logs-icon-button" type="button" aria-label="Cerrar edición">×</button>
+          </div>
+          <form id="track-edit-form" class="track-edit-form" novalidate>
+            <label class="track-edit-field" for="track-edit-bpm">
+              <span>BPM base</span>
+              <input id="track-edit-bpm" type="number" min="60" max="200" step="0.1" inputmode="decimal" autocomplete="off">
+            </label>
+            <label class="track-edit-field" for="track-edit-key">
+              <span>Tono Camelot</span>
+              <input id="track-edit-key" type="text" maxlength="3" placeholder="8A" autocomplete="off" spellcheck="false">
+            </label>
+            <p id="track-edit-error" class="wizard-inline-error" aria-live="polite" hidden></p>
+            <div class="logs-actions track-edit-actions">
+              <button id="track-edit-cancel" class="logs-button" type="button">Cancelar</button>
+              <button id="track-edit-save" class="logs-button logs-copy-button" type="submit">Guardar override</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
       <section id="logs-dialog" class="logs-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="logs-title">
         <div class="logs-panel">
           <div class="logs-heading">
@@ -1364,6 +1399,6 @@
       </footer>
     </div>
     <script src="live_state.js?v=20261227-list"></script>
-    <script src="app.js?v=20270102-startup-skeleton"></script>
+    <script src="app.js?v=20270102-mix-pipeline"></script>
   </body>
 </html>

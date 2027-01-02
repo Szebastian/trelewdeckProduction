@@ -6,16 +6,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from math import ceil
+from math import ceil, isfinite
 from typing import Final
 
 from .models import (
+    MAX_BPM,
     MID_B_HARD_LIMIT,
+    MIN_BPM,
     AnchorKind,
     CamelotKey,
     EnergyScore,
     ExitWindowKind,
     InvalidPlanError,
+    MetadataSource,
     MixConditioning,
     MixerConfig,
     MixStopReason,
@@ -221,6 +224,89 @@ def resolve_bpm_octave(bpm_native: float, target_bpm: float) -> float:
         (bpm_native * factor for factor in _BPM_OCTAVE_FACTORS),
         key=lambda candidate: abs(candidate - target_bpm),
     )
+
+
+REVIEW_MIN_BPM: Final = 115.0
+REVIEW_MAX_BPM: Final = 170.0
+_BPM_REVIEW_CONFIDENCE_MIN: Final = 0.45
+_KEY_REVIEW_CONFIDENCE_MIN: Final = 0.35
+
+
+def evaluate_needs_review(
+    bpm: float,
+    bpm_confidence: float | None,
+    key_confidence: float | None,
+    *,
+    review_min_bpm: float = REVIEW_MIN_BPM,
+    review_max_bpm: float = REVIEW_MAX_BPM,
+) -> bool:
+    """Marca revisión manual si el BPM queda fuera del rango techno o hay baja confianza."""
+    if not isfinite(bpm) or bpm < review_min_bpm or bpm > review_max_bpm:
+        return True
+    if bpm_confidence is not None and bpm_confidence < _BPM_REVIEW_CONFIDENCE_MIN:
+        return True
+    return key_confidence is not None and key_confidence < _KEY_REVIEW_CONFIDENCE_MIN
+
+
+def resolve_pool_bpm_octaves(tracks: Sequence[TrackAnalysis]) -> tuple[TrackAnalysis, ...]:
+    """Corrige errores de octava (x0.5/x2) contra la mediana del pool.
+
+    Solo ajusta pistas cuyo BPM proviene de DSP: respeta `manual_override` y
+    la precedencia de tags. El BPM base (`bpm_raw`) se mantiene alineado con
+    el BPM corregido y se recalcula `needs_review` sobre el valor final.
+    """
+    if len(tracks) < 3:
+        return tuple(tracks)
+    bpms = sorted(
+        track.bpm_raw if track.bpm_raw is not None else track.bpm for track in tracks
+    )
+    median_bpm = bpms[len(bpms) // 2]
+    resolved: list[TrackAnalysis] = []
+    for track in tracks:
+        if track.manual_override:
+            resolved.append(track)
+            continue
+        base_bpm = track.bpm_raw if track.bpm_raw is not None else track.bpm
+        effective_bpm = base_bpm
+        if track.bpm_source is MetadataSource.DSP:
+            folded = resolve_bpm_octave(base_bpm, median_bpm)
+            if abs(folded - base_bpm) > 1.0 and MIN_BPM <= folded <= MAX_BPM:
+                effective_bpm = round(folded, 2)
+        needs_review = evaluate_needs_review(
+            effective_bpm, track.bpm_confidence, track.key_confidence
+        )
+        if effective_bpm != base_bpm or needs_review != track.needs_review:
+            resolved.append(
+                replace(
+                    track,
+                    bpm=effective_bpm,
+                    bpm_raw=effective_bpm,
+                    needs_review=needs_review,
+                )
+            )
+        else:
+            resolved.append(track)
+    return tuple(resolved)
+
+
+def camelot_compatibility(
+    key_a: CamelotKey | None,
+    key_b: CamelotKey | None,
+) -> dict[str, str | int | bool | None]:
+    """Calcula compatibilidad armonica y distancia Camelot entre Deck A y Deck B."""
+    if key_a is None or key_b is None:
+        return {
+            "key_a": str(key_a) if key_a is not None else None,
+            "key_b": str(key_b) if key_b is not None else None,
+            "camelot_distance": None,
+            "is_harmonic_match": False,
+        }
+    return {
+        "key_a": str(key_a),
+        "key_b": str(key_b),
+        "camelot_distance": key_a.circular_distance(key_b),
+        "is_harmonic_match": key_a.is_compatible_with(key_b),
+    }
 
 
 def compute_tempo_coupling_detailed(

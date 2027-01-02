@@ -77,9 +77,43 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20270102-organize-session">
+    <link rel="stylesheet" href="style.css?v=20270102-startup-skeleton">
   </head>
-  <body class="bg-apple-bg text-apple-text font-sans antialiased selection:bg-apple-blue/30 selection:text-white prep-mode">
+  <body class="bg-apple-bg text-apple-text font-sans antialiased selection:bg-apple-blue/30 selection:text-white prep-mode app-loading">
+    <!-- Skeleton loading de arranque (CSS puro, visible antes de cargar datos) -->
+    <div id="startup-skeleton" class="startup-skeleton" role="status" aria-live="polite" aria-label="Cargando Trelew Deck">
+      <div class="skeleton-shell" aria-hidden="true">
+        <div class="skeleton-topbar">
+          <div class="skeleton-brand">
+            <span class="skeleton-block skeleton-circle"></span>
+            <span class="skeleton-block skeleton-line" style="width: 124px;"></span>
+          </div>
+          <span class="skeleton-block skeleton-pill" style="width: 176px;"></span>
+          <div class="skeleton-actions">
+            <span class="skeleton-block skeleton-pill" style="width: 62px;"></span>
+            <span class="skeleton-block skeleton-pill" style="width: 86px;"></span>
+            <span class="skeleton-block skeleton-pill" style="width: 104px;"></span>
+          </div>
+        </div>
+        <div class="skeleton-steps">
+          <span class="skeleton-block skeleton-step"></span>
+          <span class="skeleton-block skeleton-step"></span>
+          <span class="skeleton-block skeleton-step"></span>
+          <span class="skeleton-block skeleton-step"></span>
+        </div>
+        <div class="skeleton-stage">
+          <div class="skeleton-card">
+            <span class="skeleton-block skeleton-circle-lg"></span>
+            <span class="skeleton-block skeleton-line skeleton-title"></span>
+            <span class="skeleton-block skeleton-line skeleton-subtitle"></span>
+            <span class="skeleton-block skeleton-pill skeleton-cta"></span>
+            <span class="skeleton-block skeleton-line skeleton-caption"></span>
+          </div>
+        </div>
+      </div>
+      <span class="skeleton-screen-reader">Cargando Trelew Deck…</span>
+    </div>
+
     <div id="app-shell" class="min-h-screen flex flex-col w-full max-w-[1440px] mx-auto px-6 py-5 gap-6">
 
       <!-- 1. WHISPER-QUIET NAVIGATION & TELEMETRY BAR -->
@@ -1330,6 +1364,6 @@
       </footer>
     </div>
     <script src="live_state.js?v=20261227-list"></script>
-    <script src="app.js?v=20270102-organize-session"></script>
+    <script src="app.js?v=20270102-startup-skeleton"></script>
   </body>
 </html>

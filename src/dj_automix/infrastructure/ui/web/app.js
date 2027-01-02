@@ -5194,18 +5194,28 @@ async function refreshPlayback() {
   }
 }
 
+function hideStartupSkeleton() {
+  const skeleton = $("#startup-skeleton");
+  if (skeleton) skeleton.classList.add("hidden");
+  if (document.body) document.body.classList.remove("app-loading");
+}
+
 async function start() {
   if (started) return;
   started = true;
-  switchTab("prepare");
-  const state = await invoke("get_state");
-  if (state) {
-    render(state);
+  try {
     switchTab("prepare");
-    playbackTimer = window.setInterval(refreshPlayback, 120);
+    const state = await invoke("get_state");
+    if (state) {
+      render(state);
+      switchTab("prepare");
+      playbackTimer = window.setInterval(refreshPlayback, 120);
+    }
+    // Etapa 1 siempre al iniciar; si ya hay pistas, «Continuar» salta al paso 2.
+    updateFlowStep(1);
+  } finally {
+    hideStartupSkeleton();
   }
-  // Etapa 1 siempre al iniciar; si ya hay pistas, «Continuar» salta al paso 2.
-  updateFlowStep(1);
 }
 
 /* ==========================================================================
@@ -5994,4 +6004,10 @@ if (window.pywebview && window.pywebview.api) {
     refreshMidiState();
     window.setTimeout(checkAppUpdateOnStartup, 1200);
   }, { once: true });
+  // Si el puente de pywebview nunca avisa, no dejar al DJ atrapado en el skeleton.
+  if (typeof window.setTimeout === "function") {
+    window.setTimeout(() => {
+      if (!started) hideStartupSkeleton();
+    }, 10000);
+  }
 }

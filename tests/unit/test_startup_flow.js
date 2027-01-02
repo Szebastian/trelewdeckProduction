@@ -191,6 +191,75 @@ test("clic en el indicador navega a la etapa elegida", async () => {
   );
 });
 
+test("el skeleton de arranque se oculta al terminar la carga", async () => {
+  const { sandbox, elements, windowStub } = loadApp();
+  const state = makeState(["alfa", "bravo"]);
+  const skeleton = sandbox.document.querySelector("#startup-skeleton");
+  const body = elements.get("body");
+
+  // Estado inicial del HTML: cuerpo en carga y skeleton visible.
+  body.classList.add("app-loading");
+  assert.equal(body.classList.contains("app-loading"), true);
+  assert.equal(skeleton.classList.contains("hidden"), false);
+
+  windowStub.pywebview = {
+    api: {
+      get_state: async () => state,
+      get_playback_state: async () => state.playback,
+    },
+  };
+  await sandbox.start();
+
+  assert.equal(
+    skeleton.classList.contains("hidden"),
+    true,
+    "el skeleton se oculta al primer render (AC-2)",
+  );
+  assert.equal(
+    body.classList.contains("app-loading"),
+    false,
+    "el body deja de estar en carga (AC-2)",
+  );
+});
+
+test("el skeleton también se oculta si get_state falla", async () => {
+  const { sandbox, elements, windowStub } = loadApp();
+  const skeleton = sandbox.document.querySelector("#startup-skeleton");
+  const body = elements.get("body");
+  body.classList.add("app-loading");
+
+  windowStub.pywebview = {
+    api: {
+      get_state: async () => {
+        throw new Error("backend caído");
+      },
+      get_playback_state: async () => ({}),
+    },
+  };
+  await sandbox.start();
+
+  assert.equal(skeleton.classList.contains("hidden"), true);
+  assert.equal(body.classList.contains("app-loading"), false);
+});
+
+test("el arranque tolera un HTML viejo sin skeleton", async () => {
+  const loaded = loadApp({ missing: ["#startup-skeleton"] });
+  const state = makeState(["alfa"]);
+  loaded.windowStub.pywebview = {
+    api: {
+      get_state: async () => state,
+      get_playback_state: async () => state.playback,
+    },
+  };
+
+  await assert.doesNotReject(() => loaded.sandbox.start());
+  assert.equal(
+    loaded.elements.get("body").classList.contains("app-loading"),
+    false,
+    "sin skeleton igual se libera el body (AC-3)",
+  );
+});
+
 test("el flujo tolera un HTML viejo sin los elementos nuevos", () => {
   const { sandbox, flowSteps } = loadApp({
     missing: ["#drop-stage", "#flow-stepper", "#stage-continue", "#stage-choose-btn"],

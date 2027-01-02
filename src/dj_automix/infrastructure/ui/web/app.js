@@ -1344,7 +1344,8 @@ async function applySelectedCandidate() {
   if (!state) return;
   renderCandidatePreview(null);
   closeOrganizeDialog();
-  notify("Combinación seleccionada. Revisa y aprueba sus posiciones.");
+  switchTab("mix");
+  notify("Combinación aplicada. Sesión de DJ lista.");
 }
 
 function renderCandidateCard(candidate, searchId, rank) {

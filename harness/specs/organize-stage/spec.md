@@ -37,8 +37,8 @@ aplicación de la propuesta.
       (`#selection-summary`) muestra `X min · Inicio 8A (Am) · <etiqueta>
       (<ruta>)`.
 - [x] **AC-4:** El CTA **«Organizar DJ Set»** aplica la propuesta marcada
-      (`select_set_candidate`), cierra el diálogo y regresa al paso 2
-      (resumen del set). Sin selección queda deshabilitado.
+      (`select_set_candidate`), cierra el diálogo y avanza al paso 4
+      (**Sesión de DJ**, vista de cabina). Sin selección queda deshabilitado.
 - [x] **AC-5:** La rueda **ilumina únicamente las claves con pistas** en la
       biblioteca (`has-tracks` + brillo); las demás quedan apagadas. Elegir
       tono refresca hub/badge/leyenda, limpia propuestas y CTA de búsquedas
@@ -76,7 +76,8 @@ aplicación de la propuesta.
 2. **Tarjetas:** propuestas reales del backend, no rutas teóricas.
 3. **Controles:** duración y estrategia en fila compacta siempre visible;
    el % es confianza (score de energía) con respaldo a energía media.
-4. **CTA:** aplica la propuesta marcada y cierra al resumen del paso 2.
+4. **CTA:** aplica la propuesta marcada y lleva directo a la Sesión de DJ
+   (paso 4, vista de cabina).
 5. **Rueda iluminada:** solo se encienden los tonos con pistas de la
    biblioteca, con halo; el tono activo usa azul y los compatibles verde.
 6. **Tono obligatorio:** sin tono elegido no se buscan ni muestran gráficos;

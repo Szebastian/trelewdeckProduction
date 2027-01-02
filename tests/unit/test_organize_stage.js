@@ -291,7 +291,7 @@ test("marcar una tarjeta actualiza el pie y habilita «Organizar DJ Set» (AC-3,
   );
 });
 
-test("«Organizar DJ Set» aplica la propuesta marcada y vuelve al paso 2 (AC-4)", async () => {
+test("«Organizar DJ Set» aplica la propuesta marcada y abre la Sesión de DJ (AC-4)", async () => {
   const selectedCalls = [];
   const { sandbox, elements, flowSteps } = await boot({
     selectSpy: (...args) => selectedCalls.push(args),
@@ -315,7 +315,12 @@ test("«Organizar DJ Set» aplica la propuesta marcada y vuelve al paso 2 (AC-4)
     true,
     "el diálogo se cierra",
   );
-  assert.equal(activeStep(flowSteps), 2, "regresa al paso 2 (resumen del set)");
+  assert.equal(activeStep(flowSteps), 4, "avanza al paso 4 (Sesión de DJ)");
+  assert.equal(
+    elements.get("#mix-view").classList.contains("hidden"),
+    false,
+    "la vista de cabina queda visible",
+  );
 });
 
 test("cambiar de tono limpia propuestas y selección anterior (AC-5)", async () => {

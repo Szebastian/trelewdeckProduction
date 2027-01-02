@@ -55,8 +55,8 @@
    `average_energy`. Se muestra como entero 0–100 con `%`.
 6. **CTA** `#candidate-apply`: deshabilitado sin selección; al pulsar
    `invoke("select_set_candidate", searchId, candidateId)` →
-   `renderCandidatePreview(null)` → `closeOrganizeDialog()` (vuelve al paso
-   2) → `notify(...)`.
+   `renderCandidatePreview(null)` → `closeOrganizeDialog()` →
+   `switchTab("mix")` (abre la Sesión de DJ, paso 4) → `notify(...)`.
 7. **Selección se limpia** en `resetCandidateDisplay()` y tras cada lote
    nuevo (`renderCandidateBatch`) para no conservar un id de otra búsqueda.
 8. **Guard-clauses** en toda lectura de nodos nuevos + bump de `?v=` en
